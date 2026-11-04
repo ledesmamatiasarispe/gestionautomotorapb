@@ -1,0 +1,266 @@
+"""Pólizas: número normalizado, superposición (directa y vía flota), renovación encadenada, estado, cuotas,
+"asegurado por", "sin seguro vigente" y la póliza original adjunta."""
+import pytest
+
+from app import polizas, servicios as sv
+from tests.ayudas import EXE, JPG, PDF, cliente, compania, dias, error, flota, ok, poliza, usuario_comun, vehiculo
+from tests.test_api import api  # noqa: F401
+
+
+@pytest.mark.parametrize("entrada,esperado", [("12,345,678", "12345678"), (12345678, "12345678"),
+                                              (12345678.0, "12345678"), (" 00-123.456 ", "123456")])
+def test_numero_de_poliza_normalizado(entrada, esperado):
+    assert polizas.normalizar_numero(entrada) == esperado
+
+
+def test_numero_vacio():
+    for malo in ("", None, "abc", "000"):
+        with pytest.raises(sv.ErrorDeNegocio, match="número de póliza"):
+            polizas.normalizar_numero(malo)
+
+
+def test_alta_y_validaciones(api):
+    cl = cliente(api)
+    v = vehiculo(api, "AAA123", cl["id"])
+    fl = flota(api, cl["id"])
+    assert "un vehículo o una flota" in error(poliza(api, "1"))
+    assert "un vehículo o una flota" in error(poliza(api, "1", vehiculo_id=v["id"], flota_id=fl["id"]))
+    assert "posterior" in error(poliza(api, "1", desde="2026-05-01", hasta="2026-05-01", vehiculo_id=v["id"]))
+    assert "cuotas" in error(poliza(api, "1", vehiculo_id=v["id"], cantidad_cuotas=0))
+    assert "frecuencia" in error(poliza(api, "1", vehiculo_id=v["id"], frecuencia_refacturacion="quincenal"))
+    p = ok(poliza(api, "12,345,678", vehiculo_id=v["id"], cantidad_cuotas="3", frecuencia_refacturacion="Mensual",
+                  cobertura="TERCEROS", zona_riesgo="ZONA INVENTADA 1234", medio_pago="CUPONERA"))
+    assert (p["numero"], p["cliente_id"], p["cantidad_cuotas"], p["frecuencia_refacturacion"]) == ("12345678", cl["id"], 3, "mensual")
+    assert p["compania"] == "La Segunda" and p["dominio"] == "AAA123"
+    # mismo número en la misma compañía: no; en otra compañía, sí
+    assert "Ya existe la póliza 12345678" in error(poliza(api, "12345678", desde="2030-01-01", hasta="2031-01-01",
+                                                          vehiculo_id=v["id"]))
+    otro = vehiculo(api, "BBB222", cl["id"])
+    ok(poliza(api, "12345678", compania_id=compania(api, "ATM"), vehiculo_id=otro["id"]))
+    # la póliza de flota es del dueño de la flota
+    beto = cliente(api, "Beto Ficticio")
+    assert "dueño de la flota" in error(poliza(api, "9", flota_id=fl["id"], cliente_id=beto["id"]))
+    assert ok(poliza(api, "9", flota_id=fl["id"]))["cliente_id"] == cl["id"]
+
+
+def test_superposicion_directa(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    ok(poliza(api, "100", desde="2026-01-01", hasta="2026-07-01", vehiculo_id=v["id"]))
+    msg = error(poliza(api, "200", desde="2026-06-30", hasta="2026-12-01", compania_id=compania(api, "ATM"), vehiculo_id=v["id"]))
+    assert "ya está cubierto del 01/01/2026 al 01/07/2026 por la póliza 100 de La Segunda" in msg
+    assert "ya está cubierto" in error(poliza(api, "200", desde="2025-01-01", hasta="2027-01-01", vehiculo_id=v["id"]))
+    # empieza justo cuando termina la otra: no choca
+    ok(poliza(api, "200", desde="2026-07-01", hasta="2027-01-01", vehiculo_id=v["id"]))
+    # editar una para que se superponga con la otra, tampoco
+    p100 = next(p for p in ok(api.get("/api/polizas")) if p["numero"] == "100")
+    datos = {k: p100[k] for k in polizas.CAMPOS}
+    assert "ya está cubierto" in error(api.put(f"/api/polizas/{p100['id']}", json={**datos, "vigencia_hasta": "2026-08-01"}))
+    ok(api.put(f"/api/polizas/{p100['id']}", json={**datos, "cobertura": "RC"}))   # editarse a sí misma no choca
+
+
+def test_superposicion_via_flota(api):
+    ana = cliente(api, "Ana Ficticia")
+    fl = flota(api, ana["id"])
+    asegurado = vehiculo(api, "AAA111", ana["id"], desde="2025-01-01")
+    ok(poliza(api, "1", desde="2026-01-01", hasta="2027-01-01", vehiculo_id=asegurado["id"]))
+    # 1) una póliza de flota no puede cubrir a un miembro que ya tiene póliza propia en esas fechas
+    ok(api.post(f"/api/flotas/{fl['id']}/vehiculos", json={"vehiculo_id": asegurado["id"], "desde": "2025-06-01"}))
+    msg = error(poliza(api, "2", desde="2026-06-01", hasta="2027-06-01", flota_id=fl["id"]))
+    assert "AAA111 ya está cubierto" in msg and "póliza 1" in msg
+    # 2) ni dos pólizas para la misma flota
+    ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/{asegurado['id']}/quitar", json={"fecha": "2025-12-01"}))
+    ok(poliza(api, "2", desde="2026-06-01", hasta="2027-06-01", flota_id=fl["id"]))
+    assert "La flota ya está cubierta" in error(poliza(api, "3", desde="2027-01-01", hasta="2028-01-01", flota_id=fl["id"]))
+    # 3) un vehículo con póliza propia no entra a una flota asegurada si las fechas se pisan
+    assert "AAA111 ya está cubierto" in error(api.post(f"/api/flotas/{fl['id']}/vehiculos",
+                                                       json={"vehiculo_id": asegurado["id"], "desde": "2026-08-01"}))
+    # ...pero sí cuando su póliza propia ya terminó
+    ok(api.post(f"/api/flotas/{fl['id']}/vehiculos", json={"vehiculo_id": asegurado["id"], "desde": "2027-01-01"}))
+    # 4) un miembro de la flota asegurada no puede sacar póliza propia que se pise
+    assert "vía la flota 'Reparto'" in error(poliza(api, "4", desde="2027-03-01", hasta="2028-03-01",
+                                                    vehiculo_id=asegurado["id"]))
+    # 5) alta desde la flota: el vehículo nuevo entra cubierto, sin choque
+    nuevo = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "AA222BB", "desde": "2026-06-01"}))
+    cubiertos = ok(api.get(f"/api/polizas/{nuevo['polizas'][0]['id']}"))["vehiculos_cubiertos"]
+    assert [(x["dominio"], x["desde"], x["hasta"]) for x in cubiertos] == [
+        ("AA222BB", "2026-06-01", "2027-06-01"), ("AAA111", "2027-01-01", "2027-06-01")]
+
+
+def test_renovacion_encadenada(api):
+    cl = cliente(api)
+    v = vehiculo(api, "AAA123", cl["id"])
+    ok(api.patch("/api/opciones", json={"aviso_vigencia": 30}))   # por_vencer con 20 días (15 de fábrica)
+    ant = ok(poliza(api, "100", desde=dias(-300), hasta=dias(20), vehiculo_id=v["id"], cobertura="TERCEROS",
+                    cantidad_cuotas=3, frecuencia_refacturacion="trimestral"))
+    assert ant["estado"] == "por_vencer"
+    assert "número de póliza" in error(api.post(f"/api/polizas/{ant['id']}/renovar", json={}))
+    nueva = ok(api.post(f"/api/polizas/{ant['id']}/renovar", json={"numero": "101"}))
+    assert (nueva["vigencia_desde"], nueva["renueva_a_id"], nueva["cobertura"], nueva["cantidad_cuotas"]) == (
+        dias(20), ant["id"], "TERCEROS", 3)
+    assert nueva["vigencia_hasta"] == dias(340) and nueva["estado"] == "a_iniciar"
+    vieja = ok(api.get(f"/api/polizas/{ant['id']}"))
+    assert vieja["estado"] == "renovada" and vieja["renovada_por_id"] == nueva["id"] and vieja["numero"] == "100"
+    assert [p["numero"] for p in ok(api.get(f"/api/polizas/{nueva['id']}"))["cadena"]] == ["100", "101"]
+    assert "ya fue renovada por la 101" in error(api.post(f"/api/polizas/{ant['id']}/renovar", json={"numero": "102"}))
+    # hoy sigue asegurado por la vieja (la nueva arranca cuando termina)
+    assert ok(api.get(f"/api/vehiculos/{v['id']}"))["asegurado_por"]["numero"] == "100"
+    assert [h["accion"] for h in vieja["historial"]][0] == "renovada"
+
+
+def test_renovar_despues_de_una_venta_la_toma_el_nuevo_duenio(api):
+    ana, beto = cliente(api, "Ana Ficticia"), cliente(api, "Beto Ficticio")
+    v = vehiculo(api, "AAA123", ana["id"], desde="2025-01-01")
+    ant = ok(poliza(api, "100", desde="2025-01-01", hasta="2026-01-01", vehiculo_id=v["id"]))
+    ok(api.post(f"/api/vehiculos/{v['id']}/venta", json={"cliente_id": beto["id"], "fecha": "2025-12-01"}))
+    nueva = ok(api.post(f"/api/polizas/{ant['id']}/renovar", json={"numero": "200", "compania_id": compania(api, "ATM")}))
+    assert (nueva["cliente_id"], nueva["compania"], nueva["vigencia_hasta"]) == (beto["id"], "ATM", "2027-01-01")
+    vieja = ok(api.get(f"/api/polizas/{ant['id']}"))
+    assert vieja["cliente_id"] == ana["id"]   # la vieja sigue siendo de Ana
+    # editarla sin decir el asegurado no se lo pasa al dueño nuevo
+    datos = {k: vieja[k] for k in polizas.CAMPOS if k != "cliente_id"}
+    assert ok(api.put(f"/api/polizas/{ant['id']}", json={**datos, "cobertura": "RC"}))["cliente_id"] == ana["id"]
+
+
+def test_estados(api):
+    cl = cliente(api)
+    e = {}
+    for i, (desde, hasta) in enumerate([(-10, 300), (-300, 10), (-400, -1), (5, 400)]):
+        v = vehiculo(api, f"AAA10{i}", cl["id"])
+        e[i] = ok(poliza(api, str(10 + i), desde=dias(desde), hasta=dias(hasta), vehiculo_id=v["id"]))["estado"]
+    assert e == {0: "vigente", 1: "por_vencer", 2: "vencida", 3: "a_iniciar"}
+    v = vehiculo(api, "AAA200", cl["id"])
+    p = ok(poliza(api, "50", desde=dias(-10), hasta=dias(300), vehiculo_id=v["id"]))
+    assert "motivo" in error(api.post(f"/api/polizas/{p['id']}/anular", json={}))
+    an = ok(api.post(f"/api/polizas/{p['id']}/anular", json={"motivo": "cargada dos veces"}))
+    assert an["estado"] == "anulada" and an["motivo_anulacion"] == "cargada dos veces"
+    assert "anulada: no se modifica" in error(api.put(f"/api/polizas/{p['id']}", json={}))
+    assert [x["numero"] for x in ok(api.get("/api/polizas?estado=por_vencer"))] == ["11"]
+    assert "50" not in [x["numero"] for x in ok(api.get("/api/polizas"))]
+    assert "50" in [x["numero"] for x in ok(api.get("/api/polizas?incluir_anuladas=true"))]
+    assert "elegir una de" in error(api.get("/api/polizas?estado=rara"))
+
+
+def test_anulada_libera_la_cobertura_y_reactivarla_revalida(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p1 = ok(poliza(api, "1", vehiculo_id=v["id"]))
+    h = usuario_comun(api)
+    ok(api.post(f"/api/polizas/{p1['id']}/anular", json={"motivo": "error"}, headers=h))
+    ok(poliza(api, "2", vehiculo_id=v["id"]))
+    assert api.post(f"/api/polizas/{p1['id']}/desanular", headers=h).status_code == 403
+    assert "ya está cubierto" in error(api.post(f"/api/polizas/{p1['id']}/desanular"))
+
+
+def test_asegurado_por_y_sin_seguro(api):
+    ana = cliente(api, "Ana Ficticia")
+    directo = vehiculo(api, "AAA111", ana["id"])
+    en_flota = vehiculo(api, "AAA222", ana["id"], desde=dias(-100))
+    vehiculo(api, "AAA333", ana["id"])
+    fl = flota(api, ana["id"])
+    ok(api.post(f"/api/flotas/{fl['id']}/vehiculos", json={"vehiculo_id": en_flota["id"], "desde": dias(-50)}))
+    ok(poliza(api, "1", desde=dias(-10), hasta=dias(300), vehiculo_id=directo["id"]))
+    pf = ok(poliza(api, "2", desde=dias(-10), hasta=dias(300), flota_id=fl["id"], compania_id=compania(api, "ATM")))
+    ok(api.post(f"/api/polizas/{pf['id']}/adjunto", files={"archivo": ("poliza.pdf", PDF, "application/pdf")}))
+    f = ok(api.get(f"/api/vehiculos/{en_flota['id']}"))
+    assert (f["asegurado_por"]["compania"], f["asegurado_por"]["flota"]) == ("ATM", "Reparto")
+    assert f["poliza_vigente_adjunto"]["tipo"] == "application/pdf" and f["sin_seguro_vigente"] is False
+    assert ok(api.get(f"/api/vehiculos/{directo['id']}"))["asegurado_por"]["compania"] == "La Segunda"
+    assert [x["dominio"] for x in ok(api.get("/api/vehiculos?sin_seguro=true"))] == ["AAA333"]
+    assert ok(api.get(f"/api/flotas/{fl['id']}"))["asegurada_por"]["compania"] == "ATM"
+    atm = ok(api.get(f"/api/companias/{compania(api, 'ATM')}"))
+    assert [d["dominio"] for d in atm["dominios_asegurados"]] == ["AAA222"]
+    # sale de la flota: queda sin seguro desde ese día
+    ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/{en_flota['id']}/quitar", json={"fecha": dias(0)}))
+    assert sorted(x["dominio"] for x in ok(api.get("/api/vehiculos?sin_seguro=true"))) == ["AAA222", "AAA333"]
+
+
+def test_pagos_de_cuota(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p = ok(poliza(api, "1", vehiculo_id=v["id"], cantidad_cuotas=3, frecuencia_refacturacion="mensual",
+                  primer_vencimiento="2026-01-10"))
+    assert (p["cuota_texto"], p["vencimiento_cuota"]) == ("cuota 1 de 3", "2026-01-10")
+    p = ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-01-08"}))   # sugiere +1 mes
+    assert (p["cuota_texto"], p["vencimiento_cuota"]) == ("cuota 2 de 3", "2026-02-10")
+    assert "posterior" in error(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-02-01",
+                                                                                 "nuevo_vencimiento": "2026-02-10"}))
+    p = ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-02-09", "nuevo_vencimiento": "2026-03-15"}))
+    assert p["vencimiento_cuota"] == "2026-03-15"
+    p = ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-03-14", "nuevo_vencimiento": "2026-04-15"}))
+    assert (p["proxima_cuota"], p["vencimiento_cuota"], p["cuota_texto"]) == (None, None, "3 de 3 pagas")
+    assert "Ya están pagas las 3 cuotas" in error(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-04-01"}))
+    ficha = ok(api.get(f"/api/polizas/{p['id']}"))
+    assert [(x["numero_cuota"], x["vencimiento_pagado"], x["nuevo_vencimiento"]) for x in ficha["pagos"]] == [
+        (1, "2026-01-10", "2026-02-10"), (2, "2026-02-10", "2026-03-15"), (3, "2026-03-15", None)]
+    assert [h["accion"] for h in ficha["historial"]].count("pago") == 3
+    datos = {k: ficha[k] for k in polizas.CAMPOS}
+    assert "no puede ser menor" in error(api.put(f"/api/polizas/{p['id']}", json={**datos, "cantidad_cuotas": 2}))
+    h = usuario_comun(api)
+    assert api.delete(f"/api/polizas/{p['id']}/pagos/ultimo", headers=h).status_code == 403
+    assert ok(api.delete(f"/api/polizas/{p['id']}/pagos/ultimo"))["cuota_texto"] == "cuota 3 de 3"
+    assert "tiene pagos" in error(api.delete(f"/api/polizas/{p['id']}"))
+
+
+def test_proximo_vencimiento_sugerido_es_el_que_pone_el_pago(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p = ok(poliza(api, "1", vehiculo_id=v["id"], cantidad_cuotas=3, frecuencia_refacturacion="trimestral",
+                  primer_vencimiento="2026-01-31"))
+    ficha = ok(api.get(f"/api/polizas/{p['id']}"))
+    assert ficha["proximo_vencimiento_sugerido"] == "2026-04-30"   # fin de mes recortado, como el pago
+    p = ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-01-30"}))
+    assert p["vencimiento_cuota"] == ficha["proximo_vencimiento_sugerido"]
+    # pagar la 2 todavía deja vencimiento (el de la 3); pagar la última, no
+    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] == "2026-07-30"
+    ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-04-30"}))
+    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] is None   # la próxima es la última
+    ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-07-30"}))
+    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] is None   # todo pago
+    # sin frecuencia, o sin vencimiento cargado de la cuota que se paga: null
+    sin_frec = ok(poliza(api, "2", desde="2030-01-01", hasta="2031-01-01", vehiculo_id=v["id"], cantidad_cuotas=2,
+                         primer_vencimiento="2030-01-10"))
+    assert ok(api.get(f"/api/polizas/{sin_frec['id']}"))["proximo_vencimiento_sugerido"] is None
+    sin_venc = ok(poliza(api, "3", desde="2032-01-01", hasta="2033-01-01", vehiculo_id=v["id"], cantidad_cuotas=2,
+                         frecuencia_refacturacion="mensual"))
+    assert ok(api.get(f"/api/polizas/{sin_venc['id']}"))["proximo_vencimiento_sugerido"] is None
+
+
+def test_pago_sin_frecuencia_pide_el_vencimiento(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p = ok(poliza(api, "1", vehiculo_id=v["id"], cantidad_cuotas=2))
+    assert "Falta el vencimiento de la cuota 2" in error(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-01-05"}))
+    assert "fecha de pago" in error(api.post(f"/api/polizas/{p['id']}/pagos", json={}))
+
+
+def test_adjunto_de_la_poliza(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p = ok(poliza(api, "1", desde=dias(-5), hasta=dias(200), vehiculo_id=v["id"]))
+    url = f"/api/polizas/{p['id']}/adjunto"
+    assert "no es un .pdf válido" in error(api.post(url, files={"archivo": ("p.pdf", EXE, "application/pdf")}))
+    assert "no admitido" in error(api.post(url, files={"archivo": ("p.docx", PDF, "application/pdf")}))
+    a1 = ok(api.post(url, files={"archivo": ("poliza.jpg", JPG, "image/jpeg")}))
+    a2 = ok(api.post(url, files={"archivo": ("poliza.pdf", PDF, "application/pdf")}))
+    f = ok(api.get(f"/api/polizas/{p['id']}"))
+    assert f["adjunto"]["id"] == a2["id"] and [x["id"] for x in f["adjuntos_anteriores"]] == [a1["id"]]
+    r = api.get(f"/api/poliza-adjuntos/{a2['id']}")
+    assert r.status_code == 200 and r.content == PDF and r.headers["content-type"] == "application/pdf"
+    assert ok(api.get(f"/api/vehiculos/{v['id']}"))["poliza_vigente_adjunto"]["id"] == a2["id"]
+    ok(api.post(f"/api/poliza-adjuntos/{a2['id']}/baja"))
+    assert ok(api.get(f"/api/polizas/{p['id']}"))["adjunto"] is None
+
+
+def test_eliminar_poliza_solo_admin(api):
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p = ok(poliza(api, "1", vehiculo_id=v["id"]))
+    ok(api.post(f"/api/polizas/{p['id']}/adjunto", files={"archivo": ("poliza.pdf", PDF, "application/pdf")}))
+    ok(api.post(f"/api/polizas/{p['id']}/renovar", json={"numero": "2"}))
+    h = usuario_comun(api)
+    assert api.delete(f"/api/polizas/{p['id']}", headers=h).status_code == 403
+    assert "tiene una renovación" in error(api.delete(f"/api/polizas/{p['id']}"))
+    otra = ok(poliza(api, "3", desde="2030-01-01", hasta="2031-01-01", vehiculo_id=v["id"]))
+    ok(api.delete(f"/api/polizas/{otra['id']}"))
+    assert error(api.get(f"/api/polizas/{otra['id']}"), 404)
+    assert ok(api.get(f"/api/historial/poliza/{otra['id']}"))[0]["accion"] == "eliminacion"
+    # el usuario común carga, edita, renueva y paga
+    p4 = ok(api.post("/api/polizas", json={"compania_id": compania(api), "numero": "4", "vigencia_desde": "2040-01-01",
+                                           "vigencia_hasta": "2041-01-01", "vehiculo_id": v["id"]}, headers=h))
+    assert p4["creado_por"] == "Usuario 50"
+    p4 = ok(api.post(f"/api/polizas/{p4['id']}/pagos", json={"fecha_pago": "2040-01-02"}, headers=h))
+    assert p4["cuota_texto"] == "1 de 1 pagas"

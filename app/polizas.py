@@ -1,0 +1,500 @@
+"""Pólizas: alta, edición, renovación encadenada, anulación, pagos de cuota y la póliza original adjunta.
+
+COBERTURA. Una póliza cubre un vehículo (vehiculo_id) o una flota (flota_id), nunca los dos (CHECK en la base).
+Un vehículo está cubierto por una póliza de flota mientras pertenece a esa flota: el intervalo efectivo es la
+vigencia de la póliza recortada a la permanencia en la flota (flota_vehiculos.desde/hasta). _coberturas() arma esa
+lista para todos los vehículos o para uno, y de ahí salen las tres cosas que preguntan las demás pantallas:
+  - la REGLA: un vehículo no queda cubierto por dos pólizas no anuladas que se superpongan, ni directa ni vía flota.
+    Se valida al cargar, editar, renovar y reactivar una póliza, y al sumar un vehículo a una flota asegurada
+    (flotas.py y vehiculos.py llaman a exigir_puede_entrar_a_flota).
+  - "asegurado por" (cobertura_vigente): la compañía de la póliza que lo cubre HOY, directa o de su flota.
+  - "sin seguro vigente": los vehículos que no tienen ninguna.
+Las vigencias son intervalos semiabiertos [desde, hasta): la renovación empieza el día en que termina la anterior y
+no choca. El mismo criterio define "vigente": desde <= hoy < hasta.
+
+ESTADO (deducido, nunca guardado): anulada > renovada (tiene una renovación no anulada) > vencida (hoy >= hasta) >
+a_iniciar (hoy < desde) > por_vencer (faltan <= N días, N = los días antes en que aparece la alerta de vigencia,
+opciones.ritmo, 15 por defecto) > vigente.
+
+CUOTAS. cantidad_cuotas es el plan de pagos ("3 CUOTAS"). Las cuotas no se generan por adelantado: el vencimiento
+de la cuota 1 es primer_vencimiento y cada pago registra el próximo (nunca se edita en el lugar). Al pagar la
+última no queda vencimiento de cuota.
+"""
+import calendar
+import re
+from datetime import date
+
+from . import adjuntos, opciones
+from .db import transaccion
+from .servicios import (ErrorDeNegocio, NoEncontrado, _actualizar, _borrar, _exigir_activo, _fecha, _fila,
+                        _historial, _hoy, _id, _insertar, _numero, _opcion, _registrar, _texto)
+
+FRECUENCIAS = {"ninguna": 0, "mensual": 1, "bimestral": 2, "trimestral": 3, "cuatrimestral": 4, "semestral": 6,
+               "anual": 12}
+ESTADOS = ("vigente", "por_vencer", "a_iniciar", "vencida", "renovada", "anulada")
+CAMPOS = ("compania_id", "numero", "cliente_id", "vehiculo_id", "flota_id", "cobertura", "zona_riesgo",
+          "vigencia_desde", "vigencia_hasta", "medio_pago", "cantidad_cuotas", "frecuencia_refacturacion",
+          "primer_vencimiento", "notas")
+MAX_CUOTAS = 120
+_FIN = "9999-12-31"               # "sin fecha de salida" de la flota
+
+
+def normalizar_numero(valor) -> str:
+    """El número de póliza solo con dígitos y sin ceros a la izquierda: '12,345,678' y 12345678 son la misma."""
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    digitos = re.sub(r"\D", "", str(valor if valor is not None else "")).lstrip("0")
+    if not digitos:
+        raise ErrorDeNegocio("Falta el número de póliza (tiene que tener al menos un dígito distinto de cero).")
+    return digitos
+
+
+def _dmy(iso: str) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso and iso != _FIN else "sin fecha"
+
+
+def _sumar_meses(iso: str, meses: int) -> str:
+    d = date.fromisoformat(iso)
+    m = d.month - 1 + meses
+    anio, mes = d.year + m // 12, m % 12 + 1
+    return date(anio, mes, min(d.day, calendar.monthrange(anio, mes)[1])).isoformat()
+
+
+def _dias_por_vencer(c) -> int:
+    """Los días antes en que aparece la alerta de vigencia (opciones.ritmo: aviso_vigencia, 15 por defecto): el mismo
+    número define el estado "por_vencer" y la alerta."""
+    return opciones.ritmo(opciones._leer(c), "vigencia")[0]
+
+
+# ── coberturas y superposición ──────────────────────────────────────────────
+
+_SQL_COBERTURAS = f"""
+SELECT p.id AS poliza_id, p.numero, p.compania_id, co.nombre AS compania, p.vehiculo_id AS vehiculo_id, v.dominio,
+       NULL AS flota_id, NULL AS flota, p.vigencia_desde AS desde, p.vigencia_hasta AS hasta
+  FROM polizas p JOIN companias co ON co.id = p.compania_id JOIN vehiculos v ON v.id = p.vehiculo_id
+ WHERE p.anulada = 0 AND (:v IS NULL OR p.vehiculo_id = :v) AND p.id IS NOT :x
+UNION ALL
+SELECT p.id, p.numero, p.compania_id, co.nombre, fv.vehiculo_id, v.dominio, f.id, f.nombre,
+       max(p.vigencia_desde, fv.desde), min(p.vigencia_hasta, coalesce(fv.hasta, '{_FIN}'))
+  FROM flota_vehiculos fv JOIN polizas p ON p.flota_id = fv.flota_id JOIN companias co ON co.id = p.compania_id
+  JOIN vehiculos v ON v.id = fv.vehiculo_id JOIN flotas f ON f.id = fv.flota_id
+ WHERE p.anulada = 0 AND (:v IS NULL OR fv.vehiculo_id = :v) AND p.id IS NOT :x
+"""
+
+
+def _coberturas(c, *, vehiculo_id: int | None = None, excepto: int | None = None, fecha: str | None = None) -> list[dict]:
+    """Intervalos en que cada vehículo estuvo/está/estará cubierto, por póliza no anulada (directa o vía flota).
+    Con `fecha`, solo los que la cubren (desde <= fecha < hasta). `excepto` deja afuera esa póliza."""
+    filas = [dict(r) for r in c.execute(_SQL_COBERTURAS, {"v": vehiculo_id, "x": excepto})]
+    filas = [f for f in filas if f["desde"] < f["hasta"] and (fecha is None or f["desde"] <= fecha < f["hasta"])]
+    return sorted(filas, key=lambda f: (f["desde"], f["poliza_id"]), reverse=True)
+
+
+def _mensaje_choque(cob: dict) -> str:
+    via = f" (vía la flota '{cob['flota']}')" if cob["flota"] else ""
+    return (f"El vehículo {cob['dominio']} ya está cubierto del {_dmy(cob['desde'])} al {_dmy(cob['hasta'])} por la "
+            f"póliza {cob['numero']} de {cob['compania']}{via}: un vehículo se asegura con una sola póliza a la vez.")
+
+
+def _exigir_vehiculo_libre(c, vehiculo_id: int, desde: str, hasta: str, excepto: int | None = None) -> None:
+    for cob in _coberturas(c, vehiculo_id=vehiculo_id, excepto=excepto):
+        if cob["desde"] < hasta and desde < cob["hasta"]:
+            raise ErrorDeNegocio(_mensaje_choque(cob))
+
+
+def _exigir_flota_libre(c, flota_id: int, desde: str, hasta: str, excepto: int | None = None) -> None:
+    otra = c.execute("SELECT p.numero, co.nombre AS compania, p.vigencia_desde, p.vigencia_hasta FROM polizas p "
+                     "JOIN companias co ON co.id = p.compania_id WHERE p.flota_id=? AND p.anulada=0 AND p.id IS NOT ? "
+                     "AND p.vigencia_desde < ? AND ? < p.vigencia_hasta", (flota_id, excepto, hasta, desde)).fetchone()
+    if otra:
+        raise ErrorDeNegocio(f"La flota ya está cubierta del {_dmy(otra['vigencia_desde'])} al {_dmy(otra['vigencia_hasta'])} "
+                             f"por la póliza {otra['numero']} de {otra['compania']}.")
+    for fv in c.execute("SELECT vehiculo_id, desde, hasta FROM flota_vehiculos WHERE flota_id=?", (flota_id,)).fetchall():
+        a, b = max(desde, fv["desde"]), min(hasta, fv["hasta"] or _FIN)
+        if a < b:
+            _exigir_vehiculo_libre(c, fv["vehiculo_id"], a, b, excepto)
+
+
+def exigir_puede_entrar_a_flota(c, vehiculo_id: int, flota_id: int, desde: str) -> None:
+    """Sumar un vehículo a una flota asegurada desde `desde` no lo puede dejar cubierto dos veces."""
+    for p in c.execute("SELECT vigencia_desde, vigencia_hasta FROM polizas WHERE flota_id=? AND anulada=0 "
+                       "AND vigencia_hasta > ?", (flota_id, desde)).fetchall():
+        _exigir_vehiculo_libre(c, vehiculo_id, max(desde, p["vigencia_desde"]), p["vigencia_hasta"])
+
+
+def cobertura_vigente(c, vehiculo_id: int) -> dict | None:
+    """"Asegurado por": la póliza que cubre hoy al vehículo (directa o de su flota) y su adjunto activo."""
+    vig = _coberturas(c, vehiculo_id=vehiculo_id, fecha=_hoy())
+    if not vig:
+        return None
+    return {**vig[0], "adjunto": _adjunto_activo(c, vig[0]["poliza_id"])}
+
+
+def asegurado_por(cob: dict | None) -> dict | None:
+    """Lo que muestran las pantallas como "asegurado por" a partir de una cobertura (None = sin seguro vigente)."""
+    if not cob:
+        return None
+    return {k: cob[k] for k in ("compania_id", "compania", "poliza_id", "numero", "flota_id", "flota", "desde", "hasta")}
+
+
+def coberturas_vigentes(c) -> dict[int, dict]:
+    """vehiculo_id -> cobertura de hoy, para los listados (una consulta para todos)."""
+    return {cob["vehiculo_id"]: cob for cob in reversed(_coberturas(c, fecha=_hoy()))}
+
+
+# ── lectura ─────────────────────────────────────────────────────────────────
+
+_SQL = """
+SELECT p.*, co.nombre AS compania, cl.apellido_nombre AS cliente, v.dominio, f.nombre AS flota,
+       (SELECT r.id FROM polizas r WHERE r.renueva_a_id = p.id AND r.anulada = 0) AS renovada_por_id,
+       (SELECT count(*) FROM poliza_pagos pp WHERE pp.poliza_id = p.id) AS cuotas_pagadas,
+       (SELECT pp.nuevo_vencimiento FROM poliza_pagos pp WHERE pp.poliza_id = p.id
+         ORDER BY pp.numero_cuota DESC LIMIT 1) AS ultimo_vencimiento
+  FROM polizas p JOIN companias co ON co.id = p.compania_id JOIN clientes cl ON cl.id = p.cliente_id
+  LEFT JOIN vehiculos v ON v.id = p.vehiculo_id LEFT JOIN flotas f ON f.id = p.flota_id
+"""
+
+
+def _estado(p: dict, hoy: str, dias: int) -> str:
+    if p["anulada"]:
+        return "anulada"
+    if p["renovada_por_id"]:
+        return "renovada"
+    if hoy >= p["vigencia_hasta"]:
+        return "vencida"
+    if hoy < p["vigencia_desde"]:
+        return "a_iniciar"
+    if (date.fromisoformat(p["vigencia_hasta"]) - date.fromisoformat(hoy)).days <= dias:
+        return "por_vencer"
+    return "vigente"
+
+
+def _completar(r, hoy: str, dias: int) -> dict:
+    p = dict(r)
+    p["estado"] = _estado(p, hoy, dias)
+    p["dias_para_vencer"] = (date.fromisoformat(p["vigencia_hasta"]) - date.fromisoformat(hoy)).days
+    total, pagadas = p["cantidad_cuotas"], p["cuotas_pagadas"]
+    if p["anulada"] or pagadas >= total:
+        p["proxima_cuota"], p["vencimiento_cuota"] = None, None
+        p["cuota_texto"] = "" if p["anulada"] else f"{total} de {total} pagas"
+    else:
+        p["proxima_cuota"] = pagadas + 1
+        p["vencimiento_cuota"] = p["ultimo_vencimiento"] if pagadas else p["primer_vencimiento"]
+        p["cuota_texto"] = f"cuota {pagadas + 1} de {total}"
+    return p
+
+
+def _listar(c, where: str = "1=1", params: tuple = ()) -> list[dict]:
+    hoy, dias = _hoy(), _dias_por_vencer(c)
+    return [_completar(r, hoy, dias)
+            for r in c.execute(_SQL + f" WHERE {where} ORDER BY p.vigencia_hasta DESC, p.id DESC", params)]
+
+
+def _poliza(c, poliza_id: int) -> dict:
+    filas = _listar(c, "p.id = ?", (poliza_id,))
+    if not filas:
+        raise NoEncontrado("No existe esa póliza.")
+    return filas[0]
+
+
+def listar(*, q: str = "", estado: str = "", compania_id: int | None = None, cliente_id: int | None = None,
+           incluir_anuladas: bool = False) -> list[dict]:
+    where, params = ["1=1"], []
+    if q:
+        where.append("(p.numero LIKE ? OR v.dominio LIKE ? OR cl.apellido_nombre LIKE ? OR f.nombre LIKE ?)")
+        params += [f"%{q.strip()}%"] * 4
+    if compania_id:
+        where.append("p.compania_id = ?")
+        params.append(compania_id)
+    if cliente_id:
+        where.append("p.cliente_id = ?")
+        params.append(cliente_id)
+    if estado:
+        _opcion(estado, list(ESTADOS), "el estado")
+    with transaccion() as c:
+        filas = _listar(c, " AND ".join(where), tuple(params))
+    if estado:
+        return [p for p in filas if p["estado"] == estado]
+    return [p for p in filas if incluir_anuladas or not p["anulada"]]
+
+
+def _cadena(c, poliza_id: int) -> list[dict]:
+    """La póliza con sus anteriores y sus renovaciones (no anuladas), de la más vieja a la más nueva."""
+    hoy, dias = _hoy(), _dias_por_vencer(c)
+    atras, actual = [], c.execute(_SQL + " WHERE p.id=?", (poliza_id,)).fetchone()
+    while actual["renueva_a_id"]:
+        actual = c.execute(_SQL + " WHERE p.id=?", (actual["renueva_a_id"],)).fetchone()
+        atras.append(actual)
+    adelante, actual = [], c.execute(_SQL + " WHERE p.id=?", (poliza_id,)).fetchone()
+    while actual["renovada_por_id"]:
+        actual = c.execute(_SQL + " WHERE p.id=?", (actual["renovada_por_id"],)).fetchone()
+        adelante.append(actual)
+    filas = list(reversed(atras)) + [c.execute(_SQL + " WHERE p.id=?", (poliza_id,)).fetchone()] + adelante
+    return [{k: p[k] for k in ("id", "numero", "compania", "vigencia_desde", "vigencia_hasta", "estado")}
+            for p in (_completar(r, hoy, dias) for r in filas)]
+
+
+def ficha(poliza_id: int) -> dict:
+    with transaccion() as c:
+        p = _poliza(c, poliza_id)
+        cubiertos = [{k: cob[k] for k in ("vehiculo_id", "dominio", "desde", "hasta")}
+                     for cob in _coberturas(c) if cob["poliza_id"] == poliza_id]
+        return {**p,
+                "proximo_vencimiento_sugerido": proximo_vencimiento_sugerido(p),
+                "vehiculos_cubiertos": sorted(cubiertos, key=lambda x: x["dominio"]),
+                "cadena": _cadena(c, poliza_id),
+                "pagos": [dict(r) for r in c.execute("SELECT * FROM poliza_pagos WHERE poliza_id=? ORDER BY numero_cuota",
+                                                     (poliza_id,))],
+                "adjunto": _adjunto_activo(c, poliza_id),
+                "adjuntos_anteriores": adjuntos.anteriores(c, **_ADJ, dueno_id=poliza_id),
+                "historial": _historial(c, "poliza", poliza_id)}
+
+
+# ── alta, edición, renovación, anulación ────────────────────────────────────
+
+def _cambia(actual: dict | None, campo: str, valor) -> bool:
+    return actual is None or actual[campo] != valor
+
+
+def _validar(c, datos: dict, actual: dict | None = None) -> dict:
+    """Valida y arma la fila. Lo dado de baja (compañía, cliente, vehículo, flota) no se elige, salvo que la póliza
+    ya lo tuviera (editarla no obliga a reactivarlo)."""
+    compania_id = _id(datos.get("compania_id"), "la compañía")
+    co = _fila(c, "SELECT * FROM companias WHERE id=?", (compania_id,), "esa compañía")
+    if _cambia(actual, "compania_id", compania_id):
+        _exigir_activo(co, f"La compañía {co['nombre']}", "activa")
+    numero = normalizar_numero(datos.get("numero"))
+    if c.execute("SELECT 1 FROM polizas WHERE compania_id=? AND numero=? AND id IS NOT ?",
+                 (compania_id, numero, actual and actual["id"])).fetchone():
+        raise ErrorDeNegocio(f"Ya existe la póliza {numero} de {co['nombre']}.")
+
+    vehiculo_id = _id(datos.get("vehiculo_id"), "el vehículo", obligatorio=False)
+    flota_id = _id(datos.get("flota_id"), "la flota", obligatorio=False)
+    if (vehiculo_id is None) == (flota_id is None):
+        raise ErrorDeNegocio("La póliza cubre un vehículo o una flota: elegir uno de los dos.")
+    cliente_id = _id(datos.get("cliente_id"), "el asegurado", obligatorio=False)
+    if vehiculo_id:
+        v = _fila(c, "SELECT * FROM vehiculos WHERE id=?", (vehiculo_id,), "ese vehículo")
+        if _cambia(actual, "vehiculo_id", vehiculo_id):
+            _exigir_activo(v, f"El vehículo {v['dominio']}")
+        if cliente_id is None:   # el asegurado, si no se dice otro, es el dueño actual
+            t = c.execute("SELECT cliente_id FROM vehiculo_titulares WHERE vehiculo_id=? AND hasta IS NULL",
+                          (vehiculo_id,)).fetchone()
+            cliente_id = t["cliente_id"] if t else None
+    else:
+        f = _fila(c, "SELECT * FROM flotas WHERE id=?", (flota_id,), "esa flota")
+        if _cambia(actual, "flota_id", flota_id):
+            _exigir_activo(f, f"La flota '{f['nombre']}'", "activa")
+        if cliente_id not in (None, f["cliente_id"]):
+            raise ErrorDeNegocio("La póliza de una flota es del cliente dueño de la flota.")
+        cliente_id = f["cliente_id"]
+    if cliente_id is None:
+        raise ErrorDeNegocio("Falta el asegurado.")
+    cl = _fila(c, "SELECT * FROM clientes WHERE id=?", (cliente_id,), "ese cliente")
+    if _cambia(actual, "cliente_id", cliente_id):
+        _exigir_activo(cl, f"El cliente {cl['apellido_nombre']}")
+
+    desde = _fecha(datos.get("vigencia_desde"), "la vigencia desde")
+    hasta = _fecha(datos.get("vigencia_hasta"), "la vigencia hasta")
+    if hasta <= desde:
+        raise ErrorDeNegocio("La vigencia hasta tiene que ser posterior a la vigencia desde.")
+    cuotas = _numero(datos.get("cantidad_cuotas"), "la cantidad de cuotas", entero=True, minimo=1, maximo=MAX_CUOTAS) or 1
+    frecuencia = _opcion(str(datos.get("frecuencia_refacturacion") or "ninguna").strip().lower(), list(FRECUENCIAS),
+                         "la frecuencia de refacturación")
+    return {"compania_id": compania_id, "numero": numero, "cliente_id": cliente_id, "vehiculo_id": vehiculo_id,
+            "flota_id": flota_id, "cobertura": _texto(datos.get("cobertura"), "", False),
+            "zona_riesgo": _texto(datos.get("zona_riesgo"), "", False), "vigencia_desde": desde, "vigencia_hasta": hasta,
+            "medio_pago": _texto(datos.get("medio_pago"), "", False), "cantidad_cuotas": cuotas,
+            "frecuencia_refacturacion": frecuencia,
+            "primer_vencimiento": _fecha(datos.get("primer_vencimiento"), "el vencimiento de la primera cuota", False),
+            "notas": _texto(datos.get("notas"), "", False)}
+
+
+def _exigir_sin_superposicion(c, d: dict, excepto: int | None = None) -> None:
+    if d["vehiculo_id"]:
+        _exigir_vehiculo_libre(c, d["vehiculo_id"], d["vigencia_desde"], d["vigencia_hasta"], excepto)
+    else:
+        _exigir_flota_libre(c, d["flota_id"], d["vigencia_desde"], d["vigencia_hasta"], excepto)
+
+
+def crear(usuario: dict, **datos) -> dict:
+    with transaccion() as c:
+        d = _validar(c, datos)
+        _exigir_sin_superposicion(c, d)
+        return _poliza(c, _insertar(c, usuario, "polizas", d, "poliza"))
+
+
+def _editable(c, poliza_id: int) -> dict:
+    p = dict(_fila(c, "SELECT * FROM polizas WHERE id=?", (poliza_id,), "esa póliza"))
+    if p["anulada"]:
+        raise ErrorDeNegocio(f"La póliza {p['numero']} está anulada: no se modifica.")
+    return p
+
+
+def actualizar(usuario: dict, poliza_id: int, **datos) -> dict:
+    with transaccion() as c:
+        actual = _editable(c, poliza_id)
+        if actual["vehiculo_id"] and datos.get("cliente_id") in (None, ""):
+            # sin decir otro, el asegurado sigue siendo el que era (no el dueño de hoy, si el vehículo se vendió)
+            datos = {**datos, "cliente_id": actual["cliente_id"]}
+        d = _validar(c, datos, actual)
+        pagadas = c.execute("SELECT count(*) FROM poliza_pagos WHERE poliza_id=?", (poliza_id,)).fetchone()[0]
+        if d["cantidad_cuotas"] < pagadas:
+            raise ErrorDeNegocio(f"Ya se pagaron {pagadas} cuotas: la cantidad de cuotas no puede ser menor.")
+        _exigir_sin_superposicion(c, d, excepto=poliza_id)
+        _actualizar(c, usuario, "polizas", poliza_id, d, "poliza")
+        return _poliza(c, poliza_id)
+
+
+def _duracion_igual(desde_ant: str, hasta_ant: str, desde: str) -> str:
+    """El hasta de la renovación con el mismo plazo: en meses si la anterior iba de un día N a otro día N, si no en días."""
+    a, b = date.fromisoformat(desde_ant), date.fromisoformat(hasta_ant)
+    if a.day == b.day:
+        return _sumar_meses(desde, (b.year - a.year) * 12 + b.month - a.month)
+    return date.fromordinal(date.fromisoformat(desde).toordinal() + (b - a).days).isoformat()
+
+
+def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
+    """Póliza NUEVA (número nuevo) encadenada a la anterior, que no se toca. Cubre lo mismo (vehículo o flota);
+    por defecto empieza cuando termina la anterior, dura lo mismo y repite compañía, cobertura, zona, medio de pago,
+    cuotas y frecuencia. El asegurado por defecto es el dueño actual (si se vendió, la renueva el nuevo)."""
+    with transaccion() as c:
+        ant = _editable(c, poliza_id)
+        nueva = c.execute("SELECT numero FROM polizas WHERE renueva_a_id=? AND anulada=0", (poliza_id,)).fetchone()
+        if nueva:
+            raise ErrorDeNegocio(f"La póliza {ant['numero']} ya fue renovada por la {nueva['numero']}.")
+        base = {k: ant[k] for k in CAMPOS if k not in ("numero", "primer_vencimiento", "notas")}
+        base["vigencia_desde"] = ant["vigencia_hasta"]
+        if ant["vehiculo_id"]:
+            base["cliente_id"] = None
+        base.update({k: v for k, v in datos.items() if k in CAMPOS and v not in (None, "")})
+        base["vehiculo_id"], base["flota_id"] = ant["vehiculo_id"], ant["flota_id"]
+        if not datos.get("vigencia_hasta"):
+            base["vigencia_hasta"] = _duracion_igual(ant["vigencia_desde"], ant["vigencia_hasta"],
+                                                     _fecha(base["vigencia_desde"], "la vigencia desde"))
+        d = _validar(c, base)
+        _exigir_sin_superposicion(c, d)
+        nuevo = _insertar(c, usuario, "polizas", {**d, "renueva_a_id": poliza_id}, "poliza")
+        _registrar(c, usuario, "poliza", poliza_id, "renovada", None, {"renovada_por_id": nuevo, "numero": d["numero"]})
+        return _poliza(c, nuevo)
+
+
+def anular(usuario: dict, poliza_id: int, *, motivo) -> dict:
+    """Anulada deja de cubrir y no se modifica más; queda registrada (no se borra)."""
+    motivo = _texto(motivo, "el motivo de la anulación")
+    with transaccion() as c:
+        _editable(c, poliza_id)
+        _actualizar(c, usuario, "polizas", poliza_id, {"anulada": 1, "motivo_anulacion": motivo}, "poliza", "anulacion")
+        return _poliza(c, poliza_id)
+
+
+def desanular(usuario: dict, poliza_id: int) -> dict:
+    """Para una anulada por error (administrador): vuelve a cubrir, si no choca con lo que se cargó mientras tanto."""
+    with transaccion() as c:
+        p = dict(_fila(c, "SELECT * FROM polizas WHERE id=?", (poliza_id,), "esa póliza"))
+        if not p["anulada"]:
+            raise ErrorDeNegocio(f"La póliza {p['numero']} no está anulada.")
+        if p["renueva_a_id"]:
+            otra = c.execute("SELECT numero FROM polizas WHERE renueva_a_id=? AND anulada=0 AND id<>?",
+                             (p["renueva_a_id"], poliza_id)).fetchone()
+            if otra:
+                raise ErrorDeNegocio(f"La póliza que renovaba ya fue renovada por la {otra['numero']}.")
+        _exigir_sin_superposicion(c, p, excepto=poliza_id)
+        _actualizar(c, usuario, "polizas", poliza_id, {"anulada": 0, "motivo_anulacion": ""}, "poliza", "reactivacion")
+        return _poliza(c, poliza_id)
+
+
+def eliminar(usuario: dict, poliza_id: int) -> None:
+    """Solo una cargada por error: sin pagos y sin renovaciones (si no, se anula). Sus adjuntos se borran con ella."""
+    with transaccion() as c:
+        p = _fila(c, "SELECT * FROM polizas WHERE id=?", (poliza_id,), "esa póliza")
+        if c.execute("SELECT 1 FROM poliza_pagos WHERE poliza_id=?", (poliza_id,)).fetchone():
+            raise ErrorDeNegocio(f"La póliza {p['numero']} tiene pagos registrados: no se elimina, se anula.")
+        if c.execute("SELECT 1 FROM polizas WHERE renueva_a_id=?", (poliza_id,)).fetchone():
+            raise ErrorDeNegocio(f"La póliza {p['numero']} tiene una renovación: no se elimina, se anula.")
+        archivos = [r["archivo"] for r in c.execute("SELECT archivo FROM poliza_adjuntos WHERE poliza_id=?", (poliza_id,))]
+        for a in c.execute("SELECT id FROM poliza_adjuntos WHERE poliza_id=?", (poliza_id,)).fetchall():
+            _borrar(c, usuario, "poliza_adjuntos", a["id"], "poliza", "adjunto_eliminado", poliza_id)
+        _borrar(c, usuario, "polizas", poliza_id, "poliza")
+    adjuntos.borrar(f"polizas/{poliza_id}", archivos)   # después del commit: si la base falló, los archivos siguen
+
+
+# ── pagos de cuota ──────────────────────────────────────────────────────────
+
+def proximo_vencimiento_sugerido(p: dict) -> str | None:
+    """Lo que registrar_pago pone como vencimiento de la cuota siguiente si el pago no lo dice: el vencimiento que se
+    paga + la frecuencia de refacturación. None si no hay cuota por pagar, si la que se paga es la última (no queda
+    vencimiento), si no hay frecuencia o si la cuota que se paga no tiene vencimiento cargado. `p` es una póliza
+    completada (_completar). La ficha lo muestra antes de pagar; es el MISMO cálculo, no una copia."""
+    if p["proxima_cuota"] is None or p["proxima_cuota"] >= p["cantidad_cuotas"]:
+        return None
+    meses = FRECUENCIAS[p["frecuencia_refacturacion"]]
+    if not meses or not p["vencimiento_cuota"]:
+        return None
+    return _sumar_meses(p["vencimiento_cuota"], meses)
+
+
+def registrar_pago(usuario: dict, poliza_id: int, *, fecha_pago, nuevo_vencimiento=None, notas="") -> dict:
+    """Se carga desde la alerta: el pago de la próxima cuota y el vencimiento de la siguiente. Si no se dice el
+    nuevo vencimiento y la póliza tiene frecuencia de refacturación, se calcula sumándola al vencimiento pagado.
+    En la última cuota no hay nuevo vencimiento (si viene, se ignora)."""
+    fecha_pago = _fecha(fecha_pago, "la fecha de pago")
+    nuevo_vencimiento = _fecha(nuevo_vencimiento, "el nuevo vencimiento", obligatorio=False)
+    with transaccion() as c:
+        p = _poliza(c, poliza_id)
+        if p["anulada"]:
+            raise ErrorDeNegocio(f"La póliza {p['numero']} está anulada: no se le registran pagos.")
+        if p["proxima_cuota"] is None:
+            raise ErrorDeNegocio(f"Ya están pagas las {p['cantidad_cuotas']} cuotas de la póliza {p['numero']}.")
+        vencido = p["vencimiento_cuota"]
+        if p["proxima_cuota"] == p["cantidad_cuotas"]:
+            nuevo_vencimiento = None
+        else:
+            if nuevo_vencimiento is None:
+                nuevo_vencimiento = proximo_vencimiento_sugerido(p)
+            if nuevo_vencimiento is None:
+                raise ErrorDeNegocio(f"Falta el vencimiento de la cuota {p['proxima_cuota'] + 1}.")
+            if vencido and nuevo_vencimiento <= vencido:
+                raise ErrorDeNegocio(f"El nuevo vencimiento tiene que ser posterior al de la cuota que se paga ({_dmy(vencido)}).")
+        pago = {"poliza_id": poliza_id, "numero_cuota": p["proxima_cuota"], "fecha_pago": fecha_pago,
+                "vencimiento_pagado": vencido, "nuevo_vencimiento": nuevo_vencimiento,
+                "notas": _texto(notas, "", False)}
+        _insertar(c, usuario, "poliza_pagos", pago, "poliza", "pago", poliza_id)
+        return _poliza(c, poliza_id)
+
+
+def eliminar_ultimo_pago(usuario: dict, poliza_id: int) -> dict:
+    """Para un pago cargado por error (administrador): solo el último, y queda en el historial."""
+    with transaccion() as c:
+        _editable(c, poliza_id)
+        ultimo = c.execute("SELECT id FROM poliza_pagos WHERE poliza_id=? ORDER BY numero_cuota DESC LIMIT 1",
+                           (poliza_id,)).fetchone()
+        if not ultimo:
+            raise ErrorDeNegocio("La póliza no tiene pagos registrados.")
+        _borrar(c, usuario, "poliza_pagos", ultimo["id"], "poliza", "pago_eliminado", poliza_id)
+        return _poliza(c, poliza_id)
+
+
+# ── póliza original adjunta (JPG, PNG o PDF) ────────────────────────────────
+
+_ADJ = {"tabla": "poliza_adjuntos", "columna": "poliza_id"}
+
+
+def _adjunto_activo(c, poliza_id: int) -> dict | None:
+    return adjuntos.activo(c, **_ADJ, dueno_id=poliza_id)
+
+
+def subir_adjunto(usuario: dict, poliza_id: int, *, nombre, datos: bytes) -> dict:
+    """Uno activo por póliza: el anterior queda archivado (activo = 0), no se borra."""
+    return adjuntos.subir_unico(usuario, **_ADJ, dueno_id=poliza_id, entidad="poliza", accion="adjunto",
+                                sub=f"polizas/{poliza_id}", nombre=nombre, datos=datos,
+                                permitidos=adjuntos.IMAGENES_Y_PDF, exigir=lambda c: _editable(c, poliza_id))
+
+
+def baja_adjunto(usuario: dict, adjunto_id: int) -> dict:
+    return adjuntos.dar_de_baja(usuario, **_ADJ, adjunto_id=adjunto_id, entidad="poliza", accion="adjunto_baja",
+                                que="ese adjunto")
+
+
+def archivo_adjunto(adjunto_id: int) -> dict:
+    return adjuntos.para_bajar(**_ADJ, carpeta_base="polizas", adjunto_id=adjunto_id, que="ese adjunto")

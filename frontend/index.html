@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gestión Automotor APB</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icono.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/ayuda.css">
+</head>
+<body>
+  <div id="login" class="login oculto">
+    <form id="form-login" class="tarjeta login-caja">
+      <img class="login-logo" src="/static/icono.svg" alt="">
+      <h1>Gestión Automotor APB</h1>
+      <p class="sutil">Ingreso al sistema</p>
+      <label>Legajo <input name="legajo" inputmode="numeric" autocomplete="username" required></label>
+      <label>Contraseña <input name="password" type="password" autocomplete="current-password" required></label>
+      <p id="login-error" class="error"></p>
+      <button class="primario">Entrar</button>
+    </form>
+  </div>
+
+  <div id="app" class="oculto">
+    <header class="barra">
+      <span class="marca" title="Gestión Automotor APB"><img src="/static/logo.svg" alt=""><span class="marca-texto">Gestión Automotor APB</span></span>
+      <!-- Fila principal: lo del día a día. Lo que se usa menos va en el desplegable "Más" (ver menuMas en app.js). -->
+      <nav id="menu" aria-label="Pantallas">
+        <a data-vista="inicio" href="#inicio">Inicio</a>
+        <a data-vista="alertas" href="#alertas">Alertas <span id="menu-alertas" class="badge oculto"></span></a>
+        <a data-vista="cronograma" href="#cronograma">Cronograma</a>
+        <a data-vista="clientes" href="#clientes">Clientes</a>
+        <a data-vista="vehiculos" href="#vehiculos">Vehículos</a>
+        <a data-vista="polizas" href="#polizas">Pólizas</a>
+        <div class="menu-mas" id="menu-mas">
+          <button type="button" id="menu-mas-boton" aria-haspopup="true" aria-expanded="false" aria-controls="menu-mas-lista">Más <span class="flechita" aria-hidden="true">▾</span></button>
+          <div id="menu-mas-lista" class="menu-mas-lista" hidden>
+            <a data-vista="flotas" href="#flotas">Flotas</a>
+            <a data-vista="companias" href="#companias">Compañías</a>
+            <a data-vista="documentacion" href="#documentacion">Documentación</a>
+            <a data-vista="usuarios" href="#usuarios" class="solo-admin">Usuarios</a>
+          </div>
+        </div>
+      </nav>
+      <button id="ayuda-boton" class="ayuda-boton" type="button" title="Cómo se usa esta pantalla"><span class="ayuda-icono">?</span> Ayuda</button>
+      <button id="tour-boton" class="ayuda-boton" type="button" title="Recorrido por toda la app y cómo se conectan sus partes"><span class="ayuda-icono">▶</span> Tour completo</button>
+      <span class="usuario"><span id="usuario-nombre"></span> · <button id="mi-password" class="link">Cambiar contraseña</button>
+        · <button id="mis-opciones" class="link">Opciones</button>
+        · <button id="salir" class="link">Salir</button></span>
+    </header>
+    <main id="vista"></main>
+  </div>
+
+  <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
+  <div id="aviso" class="aviso oculto"></div>
+  <script src="/static/app.js"></script>
+  <script src="/static/ayuda.js"></script>
+</body>
+</html>

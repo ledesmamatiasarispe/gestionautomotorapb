@@ -1,0 +1,176 @@
+CONSIGNA Y DISEÑO INICIAL — Gestión Automotor APB
+================================================
+
+(Pasar lo confirmado al punto 1 del CLAUDEREADME.txt cuando se arme el dominio; este archivo guarda el detalle.)
+
+
+1. LA CONSIGNA (palabras del usuario, 2026-11-04)
+-------------------------------------------------
+Reemplazar el Excel de seguimiento "LA SEGUNDA ATM" con un sistema que permita gestionar los automotores asegurados,
+con cronograma y alertas. Un cliente es dueño de varios automotores; se guarda la información del cliente y de sus
+"dominios" (automotores, etc.) para saber cuándo se vence el seguro de cada uno.
+
+Es la cartera de un productor de seguros con dos compañías: La Segunda y ATM.
+
+
+2. EL EXCEL DE ORIGEN (C:\Users\LABOR01\Downloads\LA SEGUNDA ATM.xlsx)
+---------------------------------------------------------------------
+DATOS REALES (nombres y patentes): nunca copiarlos al repo, que es público. Solo se leen para importar a data/.
+
+Hoja "LA SEGUNDA" (encabezado fila 1, 3 filas de datos):
+  ASEGURADO | POLIZA | DOMINIIO (sic) | MARCA Y MODELO (juntos) | TIPO | AÑO | USO | ZONA RIESGO | COBERTURA |
+  VIGENCIA DESDE | VIGENCIA HASTA | MEDIO DE PAGO | PLAN DE PAGOS | MAIL
+  - Vigencias de 3 meses. PLAN DE PAGOS "3 CUOTAS". MEDIO DE PAGO: CUPONERA, CBU.
+  - COBERTURA: TERCEROS, RC. ZONA RIESGO: localidad (AVELLANEDA, QUILMES, LANUS).
+  - Una fila con DOMINIO = "FLOTA" y sin marca/año: póliza de flota (varios vehículos en una póliza).
+  - POLIZA viene como número o como texto con comas ("12,345,678"): normalizar a dígitos.
+
+Hoja "ATM" (fila 1 vacía, encabezado fila 2, 6 filas):
+  ASEGURADO | POLIZA | DOMINIO | MARCA | MODELO | TIPO | AÑO | USO | ZONA DE RIESGO | VIGENCIA DESDE |
+  VIGENCIA HASTA | FECHA REFACTURACION | REFACTURACION | MEDIO DE PAGO
+  - Vigencias de 1 año (una de 4 meses). Sin COBERTURA ni MAIL.
+  - REFACTURACION: MENSUAL, TRIMESTRAL, CUATRIMESTRAL; FECHA REFACTURACION a veces vacía.
+  - MEDIO DE PAGO: TARJETA DE CREDITO (VISA/MASTERCARD), CUPONERA.
+  - ZONA DE RIESGO con código postal ("AVELLANEDA 1870").
+  - TIPO: MOTOCICLETA, AUTOMOTOR, TRACTOR DE CARRETA. USO: PARTICULAR, COMERCIAL.
+  - Dominios en formato viejo (ABC-123, 123ABC) y Mercosur (A123BCD, AA123BB): normalizar sin guiones ni espacios.
+
+
+3. DECISIONES CONFIRMADAS CON EL USUARIO
+----------------------------------------
+- RENOVACIÓN: cada renovación es una póliza NUEVA con número nuevo. Se encadena con la anterior
+  (poliza.renueva_a_id) para ver el historial del vehículo. Nunca se pisa la póliza vieja.
+- ALERTAS sobre cuatro cosas: vencimiento de vigencia, refacturación, cuotas/pagos y documentación del vehículo
+  (VTV, licencia, etc., que no está en el Excel).
+- CANAL: dentro de la app (panel de próximos vencimientos + cronograma) Y mail al productor (resumen periódico).
+  Aviso al cliente: NO por ahora.
+- USUARIOS: varios, en red local contra un mismo servidor (como UltraMantenimiento con las tablets). Sin internet.
+- "ASEGURADO POR" SIEMPRE SALE DE UNA PÓLIZA: el productor tiene siempre la póliza original y carga sus datos
+  importantes (los mismos campos del Excel). No hay vínculo vehículo -> compañía cargado a mano.
+- FOTO OPCIONAL DE LA PÓLIZA (confirmado): la foto es de la póliza original, no del vehículo. Como la póliza cubre
+  un vehículo o una flota, la ficha del vehículo muestra la foto de su póliza vigente, y si el vehículo pertenece a
+  una flota, la de la póliza de la flota (misma regla que "asegurado por"). Formatos aceptados (confirmado): JPG, PNG
+  y PDF (el PDF que manda la compañía); el PDF se ve/abre desde la ficha, las imágenes en miniatura. Reusar el mecanismo de adjuntos de
+  UltraMantenimiento (data/adjuntos/, nombre aleatorio, validar la firma del archivo).
+- FOTOS DEL VEHÍCULO (confirmado), aparte de la de la póliza, todas opcionales:
+  * 4 posiciones fijas: frente, lateral izquierdo, lateral derecho, trasera (una foto vigente por posición).
+  * Fotos extra sin límite, con una descripción opcional (ej. "daño puerta trasera", "kilometraje").
+  * CONFIRMADO: reemplazar la foto de una posición no borra la anterior, la archiva con su fecha (se ve con
+    "Ver ocultos"), HASTA 5 ANTERIORES por posición: al archivar la sexta se elimina la más vieja (renglón y
+    archivo), en la misma transacción. Es la única excepción a "nunca se borra" y la decidió el usuario.
+    Supuestos no objetados: las extras se dan de baja, no se borran. Cada foto guarda
+    cuándo y quién la subió (sirve como constancia del estado del vehículo al asegurarlo). Las fotos son del
+    vehículo y lo siguen aunque cambie de dueño.
+  * Tabla vehiculo_fotos: vehiculo_id, posicion (frente/lateral_izq/lateral_der/trasera/extra), archivo,
+    descripcion, activa, creado_por, creado_en.
+- REFACTURACIÓN / CUOTAS (el pago se carga DESDE LA ALERTA):
+  * Cuando se acerca la fecha de refacturación, aparece en el cronograma y salta una alerta.
+  * La anticipación de esa alerta es UNA configuración GLOBAL (no por póliza ni por compañía).
+  * Desde la alerta se carga el pago de la cuota y las fechas nuevas de vencimiento (la próxima refacturación).
+    O sea: las cuotas NO se generan todas por adelantado; cada pago registrado define el próximo vencimiento,
+    y la alerta queda resuelta. Queda un historial de pagos por póliza.
+  * PLAN DE PAGOS (aclarado por el usuario) = en cuántas cuotas se divide el seguro (polizas.cantidad_cuotas,
+    entero >= 1; el "3 CUOTAS" del Excel). Los pagos se numeran contra ese total ("cuota 2 de 3"); cuando se
+    pagó la última, la póliza no genera más alertas de cuota (solo queda la de fin de vigencia).
+- VIGENCIA (aclarado por el usuario) = el plazo en que el seguro cubre (desde/hasta). Hay que avisar antes de que
+  termine: es la alerta de fin de vigencia, 30/15/7 días configurable (ver Preguntas abiertas, resueltas).
+
+
+PRINCIPIO: TRAZABILIDAD EN TODO (confirmado con el usuario)
+- Nada se pisa ni se borra sin dejar rastro. Dar de baja ≠ eliminar (como UltraMantenimiento); eliminar solo lo
+  cargado por error y sin nada vinculado.
+- Dueños de un vehículo: tabla vehiculo_titulares (vehiculo_id, cliente_id, desde, hasta). El dueño actual es el
+  renglón con hasta = NULL; una venta cierra ese renglón y abre otro en la misma transacción. Las pólizas viejas
+  siguen apuntando al cliente que era el asegurado entonces.
+- Pólizas: la renovación es póliza nueva encadenada (renueva_a_id); los pagos son un historial (nunca se edita
+  la fecha de vencimiento "en el lugar": cada pago registra la fecha nueva).
+- Auditoría general: toda tabla de negocio lleva creado_por/creado_en/modificado_por/modificado_en, y una tabla
+  historial append-only (cuándo, quién, entidad, id, acción, valores antes/después en JSON) que registran los
+  servicios dentro de la misma transacción del cambio. La ficha de cada cliente/vehículo/póliza muestra su historial.
+- Mails enviados: registro de cada resumen (cuándo, a quién, qué incluía).
+
+
+4. MODELO PROPUESTO (a validar antes de codificar)
+--------------------------------------------------
+  clientes        apellido y nombre, DNI/CUIT, mail, teléfono, domicilio, notas, activo.
+  (NOTA: este punto es la PRIMERA propuesta. Lo implementado manda: ver CLAUDEREADME.txt punto 7. El dueño vive en
+  vehiculo_titulares, no en vehiculos.cliente_id; los pagos son el historial poliza_pagos, no una tabla cuotas.)
+  vehiculos       dominio (único, normalizado), marca, modelo, tipo, año, uso, activo. Dueño: vehiculo_titulares.
+  companias       ENTIDAD PROPIA (pedido del usuario), no un simple catálogo: nombre, CUIT, código de productor,
+                  teléfono de siniestros/auxilio, mail y teléfono de contacto, web/portal, notas, activa.
+                  Semilla: La Segunda, ATM. Ficha propia con sus dominios asegurados y sus pólizas.
+                  "ASEGURADO POR": el vínculo dominio -> compañía. Se DEDUCE de la póliza vigente que cubre al
+                  vehículo (poliza_vehiculos -> polizas.compania_id), no es un campo aparte: si fuera un campo,
+                  podría decir una compañía y la póliza otra. Muestra también el historial (por quién estuvo
+                  asegurado antes) y "sin seguro vigente" si no hay póliza que lo cubra hoy.
+  polizas         compania_id + numero (únicos juntos), cliente_id, cobertura, zona_riesgo, vigencia_desde,
+                  vigencia_hasta, medio_pago, frecuencia de refacturación, renueva_a_id (anterior), anulada.
+                  Estado DEDUCIDO de fechas y de si fue renovada (vigente / por vencer / vencida / renovada / anulada).
+  flotas          (confirmado) grupo de vehículos de un cliente: nombre, cliente_id, notas, activa. Los vehículos se
+                  cargan UNO POR UNO como cualquier otro y después se vinculan a la flota.
+  flota_vehiculos vehiculo_id, flota_id, desde, hasta (trazabilidad: quién estuvo en la flota y cuándo). Un vehículo
+                  está en una sola flota a la vez (renglón con hasta = NULL).
+  Cobertura de la póliza: o un vehículo (polizas.vehiculo_id) o una flota (polizas.flota_id), exactamente uno de los
+                  dos (CHECK). Reemplaza la N a N poliza_vehiculos de la primera propuesta.
+  REGLA (confirmada): un dominio se asegura con UNA sola compañía a la vez. En la práctica: un vehículo no puede
+                  quedar cubierto por dos pólizas vigentes que se superpongan en fechas, sea directa o vía su flota.
+                  Se valida en el servicio al cargar/renovar una póliza y al sumar un vehículo a una flota asegurada.
+                  La renovación no choca: la póliza nueva empieza cuando termina la anterior (desde = hasta anterior).
+  poliza_pagos    (implementado en lugar de "cuotas") historial: número de cuota, fecha de pago, nuevo vencimiento.
+                  La frecuencia de refacturación solo sugiere el próximo vencimiento; la FECHA REFACTURACION del
+                  Excel es el primer vencimiento al importar.
+  vencimientos    documentación: tipo (catálogo: VTV, licencia, oblea GNC, cédula...), vencimiento, y a quién
+                  pertenece (vehículo o cliente: la licencia es de la persona, la VTV del vehículo).
+  alertas         config de anticipación en días por tipo de aviso; registro de mails enviados para no repetir.
+  Pantallas: Inicio (vence pronto), Cronograma (mes a mes), Clientes (ficha con sus vehículos y pólizas),
+  Vehículos, Pólizas, Configuración (anticipaciones, SMTP, destinatarios), Usuarios.
+  Herramienta: importar el Excel (openpyxl) a la base local, idempotente.
+
+
+5. PREGUNTAS ABIERTAS
+---------------------
+- (RESUELTO: el pago se carga a mano desde la alerta, con las fechas nuevas. POR AHORA SOLO FECHA, sin importe;
+  puede sumarse después como columna opcional.)
+- (RESUELTO: la póliza acepta JPG, PNG y PDF. Fotos del vehículo: 4 posiciones + extras, 5 anteriores por posición.)
+- DISEÑO CERRADO el 2026-11-04: todas las preguntas iniciales respondidas. Lo que surja de acá en adelante, agregarlo.
+
+
+6. DECISIONES POSTERIORES (usuario, 2026-11-04, respondiendo dudas de los agentes)
+----------------------------------------------------------------------------------
+- CONTRASEÑAS CIFRADAS: la contraseña SMTP no puede quedar en texto plano en la base (las de usuarios ya van con
+  hash PBKDF2). Tiene que ser cifrado reversible (hace falta para mandar el mail).
+- DOCUMENTACIÓN: el NÚMERO es OBLIGATORIO (n.º de oblea, de licencia, de certificado de VTV...); la FOTO es OPCIONAL
+  (JPG/PNG/PDF, mismo mecanismo de adjuntos con firma validada).
+- TIPOS DE DOCUMENTO: solo los administradores agregan tipos nuevos (ya era así: confirmado).
+- MAIL SIN ALERTAS: si en el período normal no hay nada, el resumen EXTIENDE EL RANGO UNA SEMANA MÁS y manda lo que
+  aparezca ahí (avisando que es lo que viene después); si aun así no hay nada, sale con "sin vencimientos próximos".
+- UNA SOLA ALERTA POR VEHÍCULO al vencer el seguro: no mostrar a la vez "póliza vencida" y "sin seguro vigente".
+- RITMO DE LA ALERTA (reemplaza la lista escalonada 30/15/7 de vigencia): la alerta APARECE 15 días antes, se
+  muestra TODOS LOS DÍAS desde ahí (no solo en los días 30/15/7), y pasa a ROJA (urgente) cuando faltan 3 días o
+  menos. Ambos números configurables desde Opciones.
+- (RESUELTO: el cliente guarda apellido y nombre, mail, DNI/CUIT, teléfono, domicilio y notas.)
+- (RESUELTO: resumen SEMANAL por mail a una LISTA de destinatarios configurable en Opciones. La pantalla es una
+  tabla con un campo para cargar un mail y un botón de eliminar por renglón, como la lista de repuestos del editor
+  de instructivos de UltraMantenimiento: listaEditable() en UltraMantenimiento/frontend/app.js:1189.
+  Validar el formato del mail y no repetir direcciones en el servidor.)
+  RESUELTO: la cuenta que envía (servidor SMTP, puerto, usuario, contraseña/contraseña de aplicación, remitente) la
+  carga el usuario directo en la app (Opciones, solo admin); queda en la base local (data/), nunca en el repo, y la
+  contraseña no se devuelve nunca a la pantalla. Botón "Mandar prueba". Hora por defecto 8:00, configurable; día
+  por defecto lunes, configurable (supuesto: el usuario solo dijo la hora). Si la app estaba apagada a esa hora,
+  sale al arrancar; el registro de envíos evita mandar dos veces el mismo resumen.
+- (RESUELTO: anticipaciones por defecto = vigencia 30/15/7 días antes, refacturación/cuota 7, documentación 30.
+  CADA UNA se configura desde Opciones, globales para todo el sistema. La de vigencia es una lista de días
+  (avisos escalonados), editable como la lista de mails. Validar enteros > 0 en el servidor.)
+- (RESUELTO: sí. Y el usuario lo generalizó: "trazabilidad en todo es muy importante". Ver PRINCIPIO abajo.)
+- (RESUELTO: compañías ilimitadas, alta/baja desde la app; La Segunda y ATM son solo la semilla.)
+- (RESUELTO: flotas como entidad propia, ver modelo. Una flota es de UN SOLO cliente: un grupo de sus vehículos.
+  Los vehículos de una flota NO necesitan póliza propia: los cubre la de la flota, y de ahí sale su "asegurado por".
+  CONFIRMADO por el usuario:
+  * La flota se crea vinculada a un cliente; después se le CARGAN vehículos nuevos (alta desde la propia flota) o
+    se VINCULAN vehículos existentes de ese cliente. Solo vehículos cuyo dueño actual es el cliente de la flota.
+  * Vender un vehículo lo saca de la flota en la misma transacción (cierra flota_vehiculos.hasta). El renglón queda
+    registrado y la ficha de la flota lo muestra como "ya no pertenece", OCULTO por defecto con el checkbox
+    "Ver ocultos" y la fila atenuada, igual que los obsoletos de UltraMantenimiento (tr.baja).
+  * Un vehículo está asegurado por pertenecer a la flota: "asegurado por" = compañía de la póliza vigente de la
+    flota, y no aparece en "sin seguro vigente".)
+- (RESUELTO: siempre hay póliza; "asegurado por" se deduce de ella.)

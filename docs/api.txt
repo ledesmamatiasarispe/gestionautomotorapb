@@ -1,0 +1,341 @@
+API de Gestión Automotor APB — referencia para el frontend
+==========================================================
+
+Generalidades
+-------------
+- Base: http://<servidor>:8097. Todo JSON, salvo subir archivos (multipart/form-data) y bajarlos (el archivo).
+- Sesión: header "Authorization: Bearer <token>" (lo da POST /api/auth/login). Sin sesión -> 401. Con contraseña
+  provisoria sin cambiar -> 403 en todo salvo /api/auth/*. Sin permiso de administrador -> 403.
+- Errores: {"detail": "mensaje para mostrar tal cual"}. 400 = regla de negocio o dato inválido, 404 = no existe.
+  El frontend NO valida reglas: manda lo que cargó el usuario y muestra el detail.
+- Bodies: dict crudo; los campos que no vienen llegan como vacíos. Números y fechas pueden ir como texto
+  ("7,5", "2026-03-01"). Fechas SIEMPRE ISO AAAA-MM-DD (en las respuestas también).
+- PUT reemplaza TODOS los campos editables: mandar el formulario completo (lo que no se manda queda vacío).
+- Booleanos de query string: ?incluir_baja=true.
+- Auditoría: toda fila de negocio trae creado_por, creado_en, modificado_por, modificado_en (nombre del usuario y
+  fecha-hora ISO). Las fichas traen "historial" (ver Historial).
+- Permisos: [U] = cualquier usuario logueado. [A] = solo administrador.
+
+Sesión, usuarios, versión y actualizaciones: sin cambios (ver app/main.py; ya los usa frontend/app.js).
+
+
+Historial
+---------
+GET  /api/historial/{entidad}/{id}   [U]   entidad: cliente | vehiculo | flota | poliza | compania |
+                                           documento | documento_tipo | opciones (id 1)
+     -> [{id, cuando, legajo, usuario, entidad, entidad_id, accion, antes, despues}]  (más nuevo primero)
+     antes/despues: objetos JSON (solo los campos que cambiaron; en alta solo "despues", en eliminación solo "antes").
+     Acciones: alta, edicion, baja, reactivacion, eliminacion; vehículo: titular, venta, entra_a_flota, sale_de_flota,
+     foto, foto_baja, foto_eliminada; cliente: vehiculo_vendido, vehiculo_comprado; flota: vehiculo_agregado,
+     vehiculo_quitado; póliza: renovada, anulacion, pago, pago_eliminado, adjunto, adjunto_baja, adjunto_eliminado;
+     documento: renovado, foto, foto_baja, foto_eliminada; opciones: edicion (la contraseña SMTP aparece como
+     "(cargada)" / "(vacía)"), migracion (usuario "Sistema": la config vieja avisos_vigencia pasada a aviso_vigencia,
+     o la contraseña SMTP de texto plano cifrada).
+
+
+Compañías
+---------
+Campos: nombre (obligatorio, único sin importar mayúsculas), cuit (11 dígitos, opcional), codigo_productor,
+telefono_siniestros, mail, telefono, web, notas.
+GET    /api/companias?incluir_baja=false     [U] -> [compañía + "polizas" (cantidad)]
+GET    /api/companias/{id}                   [U] -> compañía + polizas [Póliza] + dominios_asegurados
+                                                    [{vehiculo_id, dominio, poliza_id, numero, flota, hasta}] (hoy) + historial
+POST   /api/companias          {campos}      [A] -> compañía
+PUT    /api/companias/{id}     {campos}      [A] -> compañía
+POST   /api/companias/{id}/baja              [A] -> compañía (activa = 0)
+POST   /api/companias/{id}/alta              [A] -> compañía
+DELETE /api/companias/{id}                   [A] -> {ok: true}   (400 si tiene pólizas)
+Compañía = {id, nombre, cuit, codigo_productor, telefono_siniestros, mail, telefono, web, notas, activa, auditoría}
+
+
+Clientes
+--------
+Campos: apellido_nombre (obligatorio), documento (DNI 7-8 dígitos o CUIT 11, opcional, se guarda solo con dígitos,
+único), mail (opcional, validado, en minúsculas), telefono, domicilio, notas.
+GET    /api/clientes?q=&incluir_baja=false   [U] -> [cliente + "vehiculos" (cantidad actual)]   q busca en nombre, documento, mail
+         y en el dominio de sus vehículos ACTUALES (no los vendidos), limpiando q como el alta: "abc-1" encuentra al
+         dueño de ABC123 (también por un pedazo).
+GET    /api/clientes/{id}                    [U] -> ficha:
+         cliente + vehiculos [{vehiculo_id, dominio, marca, modelo, tipo, anio, activo, desde, hasta: null,
+                               asegurado_por: AseguradoPor|null, sin_seguro_vigente}]
+                 + vehiculos_anteriores [mismo sin asegurado_por, con hasta]
+                 + flotas [flota + "vehiculos" (cantidad actual)] + polizas [Póliza]
+                 + documentos [Documento] (actuales: activos sin renovar) + historial
+POST   /api/clientes           {campos}      [U] -> cliente
+PUT    /api/clientes/{id}      {campos}      [U] -> cliente
+POST   /api/clientes/{id}/baja               [U] -> cliente (activo = 0)
+POST   /api/clientes/{id}/alta               [U] -> cliente
+DELETE /api/clientes/{id}                    [A] -> {ok: true}   (400 si tuvo vehículos, flotas, pólizas o documentación)
+Cliente = {id, apellido_nombre, documento, mail, telefono, domicilio, notas, activo, auditoría}
+
+
+Vehículos
+---------
+Campos: dominio (obligatorio; se normaliza a mayúsculas sin espacios/guiones/puntos; formatos AAA123, AA123BB,
+123ABC, A123BCD), marca, modelo, tipo, anio (1900-2100, opcional), uso. tipo y uso son texto libre (el Excel usa
+AUTOMOTOR/MOTOCICLETA/TRACTOR DE CARRETA y PARTICULAR/COMERCIAL).
+GET    /api/vehiculos?q=&incluir_baja=false&sin_seguro=false&cliente_id=   [U] -> [VehículoLista]
+         q busca en dominio (normalizado), marca, modelo y dueño. sin_seguro=true: solo activos sin cobertura hoy.
+GET    /api/vehiculos/{id}                   [U] -> ficha (abajo)
+POST   /api/vehiculos   {campos, cliente_id (dueño, obligatorio salvo con flota_id), desde (dueño desde; hoy si
+                         no viene), flota_id (opcional: alta desde la flota)}   [U] -> ficha
+PUT    /api/vehiculos/{id}     {campos}      [U] -> ficha   (el dueño no se cambia acá: venta)
+POST   /api/vehiculos/{id}/baja | /alta      [U] -> ficha
+DELETE /api/vehiculos/{id}                   [A] -> {ok: true}   (400 si tiene pólizas, flotas, fotos, documentación o ventas)
+POST   /api/vehiculos/{id}/venta   {cliente_id (comprador), fecha (hoy si no viene)}   [U] -> ficha
+         Cierra el titular actual, abre el del comprador y lo saca de su flota, en una transacción.
+VehículoLista = {id, dominio, marca, modelo, tipo, anio, uso, activo, auditoría, cliente_id, cliente (nombre del
+                 dueño actual), titular_desde, flota_id, flota (nombre; null si no está en ninguna),
+                 asegurado_por: AseguradoPor|null, sin_seguro_vigente: bool}
+Ficha = VehículoLista +
+   titulares [{id, cliente_id, cliente, desde, hasta}]          (actual primero, hasta = null)
+   flotas [{flota_id, flota, desde, hasta}]                     (historial de pertenencia)
+   poliza_vigente_adjunto: Adjunto|null    (foto/PDF de la póliza que lo cubre hoy, directa o de su flota)
+   historial_seguro [AseguradoPor]         (todas las coberturas no anuladas, más nueva primero)
+   polizas [Póliza]                        (directas, incluso anuladas, y las de flota que lo cubrieron)
+   fotos_vigentes {frente, lateral_izq, lateral_der, trasera: Foto|null}
+   fotos_extra [Foto]                      (activas)
+   fotos_ocultas [Foto]                    (archivadas de posición fija, hasta 5 por posición, y extras dadas de baja;
+                                            mostrar con "Ver ocultos")
+   documentos [Documento]                  (actuales: activos sin renovar)
+   historial
+AseguradoPor = {compania_id, compania, poliza_id, numero, flota_id, flota (null si es póliza directa), desde, hasta}
+
+Fotos del vehículo (solo JPG/PNG, firma validada, máx. 20 MB)
+POST   /api/vehiculos/{id}/fotos   multipart: archivo, posicion (frente|lateral_izq|lateral_der|trasera|extra),
+                                   descripcion (opcional)   [U] -> Foto
+         En posición fija la anterior queda archivada; con más de 5 archivadas se elimina la más vieja.
+GET    /api/fotos/{foto_id}                  [U] -> el archivo (inline). Pedir con fetch + Bearer y mostrar como blob.
+POST   /api/fotos/{foto_id}/baja             [U] -> Foto   (solo extras; las fijas se reemplazan)
+Foto = {id, vehiculo_id, posicion, nombre, tipo, tamanio, descripcion, activa, creado_por, creado_en}
+
+
+Flotas
+------
+GET    /api/flotas?cliente_id=&incluir_baja=false   [U] -> [flota + cliente (nombre) + vehiculos (cantidad actual)]
+GET    /api/flotas/{id}                      [U] -> ficha:
+         flota + cliente + vehiculos [{id, vehiculo_id, dominio, marca, modelo, tipo, anio, desde, hasta, pertenece}]
+         (TODOS los que estuvieron; pertenece=false = "ya no pertenece": ocultos por defecto, fila atenuada)
+         + polizas [Póliza] + asegurada_por {poliza_id, numero, compania_id, compania, hasta}|null + historial
+POST   /api/flotas        {nombre, cliente_id, notas}   [U] -> flota   (nombre único por cliente)
+PUT    /api/flotas/{id}   {nombre, notas}               [U] -> flota   (el cliente no se cambia)
+POST   /api/flotas/{id}/baja | /alta                    [U] -> flota
+DELETE /api/flotas/{id}                                 [A] -> {ok: true}   (400 si tuvo vehículos o pólizas)
+POST   /api/flotas/{id}/vehiculos         {vehiculo_id, desde (hoy si no viene)}   [U] -> ficha de la flota
+         Vincula uno existente: su dueño actual tiene que ser el cliente de la flota, no estar en otra flota y no
+         quedar cubierto dos veces si la flota está asegurada.
+POST   /api/flotas/{id}/vehiculos/nuevo   {campos del vehículo, desde}   [U] -> ficha del VEHÍCULO nuevo
+         (= POST /api/vehiculos con flota_id; el dueño es el cliente de la flota)
+POST   /api/flotas/{id}/vehiculos/{vehiculo_id}/quitar   {fecha (hoy si no viene)}   [U] -> ficha de la flota
+Flota = {id, nombre, cliente_id, notas, activa, auditoría, cliente}
+
+
+Pólizas
+-------
+Campos: compania_id (obligatorio), numero (obligatorio; se guarda solo con dígitos sin ceros adelante:
+"12,345,678" -> "12345678"; único por compañía), vehiculo_id O flota_id (exactamente uno), cliente_id (asegurado;
+opcional: por defecto el dueño actual del vehículo, o el de la flota, que es obligatorio en pólizas de flota),
+cobertura, zona_riesgo, vigencia_desde, vigencia_hasta (obligatorias, hasta > desde), medio_pago,
+cantidad_cuotas (1-120, por defecto 1), frecuencia_refacturacion (ninguna|mensual|bimestral|trimestral|
+cuatrimestral|semestral|anual; por defecto ninguna), primer_vencimiento (vencimiento de la cuota 1, opcional), notas.
+REGLA: un vehículo no puede quedar cubierto por dos pólizas no anuladas que se superpongan (directa o vía flota):
+400 con el detalle de la que choca. Vigencia semiabierta: la que empieza el día que termina otra no choca.
+GET    /api/polizas?q=&estado=&compania_id=&cliente_id=&incluir_anuladas=false   [U] -> [Póliza]
+         q busca en número, dominio, asegurado y flota. estado: vigente|por_vencer|a_iniciar|vencida|renovada|anulada
+         (con estado=anulada trae las anuladas aunque incluir_anuladas sea false). Orden: vence más tarde primero.
+GET    /api/polizas/{id}                     [U] -> ficha (abajo)
+POST   /api/polizas            {campos}      [U] -> Póliza
+PUT    /api/polizas/{id}       {campos}      [U] -> Póliza   (400 si está anulada; cantidad_cuotas >= cuotas pagadas)
+POST   /api/polizas/{id}/renovar   {numero (obligatorio) y lo que cambie}   [U] -> Póliza NUEVA
+         Cubre lo mismo; por defecto desde = hasta anterior, mismo plazo, misma compañía/cobertura/zona/medio/cuotas/
+         frecuencia; asegurado = dueño actual. 400 si la anterior está anulada o ya fue renovada.
+POST   /api/polizas/{id}/anular    {motivo (obligatorio)}   [U] -> Póliza
+POST   /api/polizas/{id}/desanular                          [A] -> Póliza   (revalida la superposición)
+DELETE /api/polizas/{id}                                    [A] -> {ok: true}   (400 si tiene pagos o renovación)
+POST   /api/polizas/{id}/pagos     {fecha_pago (obligatoria), nuevo_vencimiento, notas}   [U] -> Póliza
+         Paga la próxima cuota. nuevo_vencimiento = vencimiento de la cuota siguiente; si no viene y hay frecuencia,
+         se calcula (vencimiento pagado + frecuencia). En la última cuota se ignora (no hay más vencimiento).
+DELETE /api/polizas/{id}/pagos/ultimo                       [A] -> Póliza   (corrige un pago cargado por error)
+Póliza = {campos, id, renueva_a_id, anulada, motivo_anulacion, auditoría,
+          compania, cliente, dominio (null si es de flota), flota (null si es de vehículo),
+          estado, dias_para_vencer (negativo si venció), renovada_por_id,
+          cantidad_cuotas, cuotas_pagadas, proxima_cuota (número o null si ya se pagó todo / anulada),
+          vencimiento_cuota (fecha de la próxima cuota o null), cuota_texto ("cuota 2 de 3" | "3 de 3 pagas" | ""),
+          ultimo_vencimiento (interno)}
+Ficha = Póliza +
+   proximo_vencimiento_sugerido: fecha|null   (lo que el servidor pondría como nuevo_vencimiento si se registra el
+                                               próximo pago sin indicarlo: vencimiento_cuota + frecuencia. null si ya
+                                               se pagó todo, si la próxima es la última cuota, si no hay frecuencia o
+                                               si la cuota a pagar no tiene vencimiento cargado: entonces el pago
+                                               exige nuevo_vencimiento, salvo en la última)
+   vehiculos_cubiertos [{vehiculo_id, dominio, desde, hasta}]   (directa: el vehículo; flota: cada miembro con el
+                                                                 tramo en que estuvo cubierto)
+   cadena [{id, numero, compania, vigencia_desde, vigencia_hasta, estado}]   (anteriores y renovaciones, vieja primero)
+   pagos [{id, poliza_id, numero_cuota, fecha_pago, vencimiento_pagado, nuevo_vencimiento, notas, auditoría}]
+   adjunto: Adjunto|null    adjuntos_anteriores [Adjunto]    historial
+
+Póliza original adjunta (JPG/PNG/PDF, firma validada, máx. 20 MB)
+POST   /api/polizas/{id}/adjunto   multipart: archivo   [U] -> Adjunto   (el anterior queda archivado)
+GET    /api/poliza-adjuntos/{id}                        [U] -> el archivo (inline; PDF para abrir, imagen en miniatura)
+POST   /api/poliza-adjuntos/{id}/baja                   [U] -> Adjunto
+Adjunto = {id, poliza_id, nombre, tipo (MIME), tamanio, es_imagen, activo, creado_por, creado_en}
+
+
+Documentación (VTV, licencia, oblea GNC, cédulas...)
+------------------------------------------------------
+Tipos (catálogo; semilla: VTV, Oblea GNC, Cédula verde, Cédula azul -> vehiculo; Licencia de conducir -> cliente).
+Campos: nombre (obligatorio, único sin importar mayúsculas), aplica_a (vehiculo | cliente | ambos; por defecto vehiculo).
+GET    /api/documento-tipos?incluir_baja=false   [U] -> [Tipo + "documentos" (cantidad)]
+POST   /api/documento-tipos      {nombre, aplica_a}   [A] -> Tipo
+PUT    /api/documento-tipos/{id} {nombre, aplica_a}   [A] -> Tipo   (400 si ya hay documentos de un dueño que no admite)
+POST   /api/documento-tipos/{id}/baja | /alta         [A] -> Tipo   (de baja no se elige para documentos nuevos)
+DELETE /api/documento-tipos/{id}                      [A] -> {ok: true}   (400 si tiene documentos)
+Tipo = {id, nombre, aplica_a, activo, auditoría}
+
+Documentos. Cada uno es de un vehículo O de un cliente (exactamente uno; tiene que coincidir con aplica_a del tipo).
+numero = n.º de oblea, de licencia, de certificado de VTV... OBLIGATORIO en alta, corrección (PUT) y renovación:
+         texto libre (se recortan los espacios de los extremos), 400 "Falta el número del documento ..." si viene vacío.
+         Los documentos cargados antes de este campo vienen con numero "" (se aceptan así y siguen avisando; al
+         corregirlos o renovarlos se les pide el número). La pantalla puede marcarlos como "sin número".
+vencimiento = ÚLTIMO día válido (ese día todavía vale; vencido desde el día siguiente).
+Un solo documento ACTUAL (activo y sin renovar) por tipo y dueño: para cargar uno nuevo, renovar el que está.
+GET    /api/documentos?vehiculo_id=&cliente_id=&tipo_id=&estado=&incluir_baja=false&incluir_renovados=false
+                                                [U] -> [Documento]   (orden: vence antes primero)
+         estado: vigente|por_vencer|vencido|renovado|baja (con estado se ignoran incluir_baja/incluir_renovados).
+         por_vencer = faltan <= aviso_documentacion días (Opciones).
+GET    /api/documentos/{id}                     [U] -> Documento + cadena [{id, tipo, numero, vencimiento, estado,
+                                                       notas, creado_por, creado_en}] (viejo primero)
+                                                       + fotos_anteriores [FotoDocumento] (archivadas, más nueva primero)
+                                                       + historial
+POST   /api/documentos   {tipo_id, vehiculo_id | cliente_id, numero, vencimiento, notas}   [U] -> Documento
+         400 si falta el número, si el dueño o el tipo están de baja, si el tipo no es para ese dueño o si ya tiene
+         uno actual.
+PUT    /api/documentos/{id}   {tipo_id, numero, vencimiento, notas}   [U] -> Documento   (corrección; el dueño no
+                                                                                        cambia; numero obligatorio)
+POST   /api/documentos/{id}/renovar   {numero (obligatorio: el del documento nuevo), vencimiento (obligatorio,
+                                       posterior al anterior), notas}   [U] -> Documento NUEVO
+         El anterior queda como historial (estado renovado) con su número y su foto. La renovación empieza SIN foto.
+         400 si ya fue renovado o está de baja.
+POST   /api/documentos/{id}/baja | /alta        [U] -> Documento   (baja = deja de avisar; reactivar exige que no
+                                                                   haya otro actual)
+DELETE /api/documentos/{id}                     [A] -> {ok: true}   (400 si tiene renovación; si era la renovación
+                                                                    de otro, ese vuelve a ser el actual; sus fotos
+                                                                    se borran con él)
+Documento = {id, tipo_id, tipo (nombre), vehiculo_id, dominio, cliente_id, cliente, titular (dominio o nombre),
+             numero, vencimiento, notas, renueva_a_id, renovado_por_id, activo, estado,
+             dias_para_vencer (negativo si venció), foto: FotoDocumento|null (la activa), auditoría}
+Las fichas de vehículo y cliente traen "documentos" (los actuales, cada uno con su foto).
+
+Foto del documento (OPCIONAL; JPG/PNG/PDF, firma validada, máx. 20 MB; mismo mecanismo que la póliza adjunta)
+POST   /api/documentos/{id}/foto   multipart: archivo   [U] -> FotoDocumento
+         Una activa por documento: subir otra ARCHIVA la anterior (pasa a fotos_anteriores, no se borra).
+         400 si el tipo de archivo no es JPG/PNG/PDF, si el contenido no coincide con la extensión, si está vacío o
+         pasa de 20 MB, o si el documento está de baja. 404 si no existe el documento. Se puede subir a un documento
+         ya renovado (para guardar el papel viejo).
+GET    /api/documento-fotos/{foto_id}           [U] -> el archivo (inline; imagen o PDF). Pedir con fetch + Bearer.
+                                                       También las archivadas.
+POST   /api/documento-fotos/{foto_id}/baja      [U] -> FotoDocumento (activo = 0)   "Quitar la foto": queda archivada
+                                                       y el documento queda sin foto.
+FotoDocumento = {id, documento_id, nombre (el original, solo para mostrar), tipo (MIME), tamanio, es_imagen (0|1),
+                 activo (0|1), creado_por, creado_en}
+Historial del documento: foto, foto_baja, foto_eliminada (al eliminar el documento).
+
+
+Alertas (panel de próximos vencimientos y contenido del mail semanal)
+---------------------------------------------------------------------
+GET    /api/alertas?tipo=&nivel=     [U] -> [Alerta]   (orden: vencida, urgente, próxima; la más cercana primero)
+Alerta = {tipo, fecha, dias, nivel, entidad, entidad_id, texto, poliza_id, documento_id, vehiculo_id, flota_id,
+          cliente_id, dominio, cliente, aviso, urgente_desde, (numero_cuota en las de cuota)}
+  RITMO (Opciones, uno por tipo): la alerta APARECE cuando faltan aviso_<tipo> días o menos y se muestra TODOS LOS
+  DÍAS desde ahí (no hay escalones); pasa a URGENTE (roja) cuando faltan urgente_<tipo> días o menos.
+  aviso = aviso_<tipo> (N) y urgente_desde = urgente_<tipo> (M) con los que se calculó (null en sin_seguro).
+  tipo:
+    vigencia       póliza no anulada ni renovada que termina dentro de aviso_vigencia días (15 por defecto). No avisa
+                   si otra póliza ya cubre lo mismo desde ese día. Vencida sin renovar: se muestra 30 días más, y el
+                   texto dice que el vehículo (o los de la flota) quedó sin seguro. entidad = poliza.
+    cuota          próxima cuota impaga que vence dentro de aviso_cuota días (7) (o ya venció; sigue hasta cargar el
+                   pago). Cargar el pago desde la alerta: POST /api/polizas/{poliza_id}/pagos. entidad = poliza.
+    documentacion  documento actual que vence dentro de aviso_documentacion días (30) (o venció). El texto lleva el
+                   número ("VTV n.º 123 de AAA123: ..."; sin número en los viejos). entidad = documento.
+                   No avisa si su vehículo/cliente está de baja.
+    sin_seguro     vehículo activo sin póliza que lo cubra hoy (los cubiertos por la póliza de su flota no cuentan).
+                   fecha/dias = fin de su última cobertura (null si nunca tuvo). entidad = vehiculo.
+                   UNA SOLA ALERTA POR VEHÍCULO: no aparece mientras se ve la alerta de vigencia VENCIDA de la póliza
+                   con la que terminó su última cobertura (los 30 días); pasado eso, o si nunca tuvo póliza, o si su
+                   cobertura terminó por otra razón (salió de la flota), sí.
+  nivel: vencida (vigencia: desde el día "hasta"; cuota y documento: desde el día siguiente al vencimiento; sin_seguro
+         siempre) | urgente (faltan <= urgente_<tipo>; para vigencia, entre 1 y urgente_vigencia) | proxima.
+  dias: días que faltan (0 = hoy, negativo = ya pasó). fecha ISO.
+
+
+Cronograma
+----------
+GET    /api/cronograma?anio=&mes=    [U]   anio 2000-2100 (por defecto el actual), mes 1-12 (opcional)
+  Con mes -> {anio, mes, desde, hasta, eventos [Evento], por_dia {"AAAA-MM-DD": [Evento]} (solo días con eventos)}
+  Sin mes -> {anio, mes: null, desde, hasta, eventos [Evento], por_mes {"1".."12": [Evento]} (los 12 siempre)}
+Evento = {tipo (vigencia | cuota | documentacion), fecha, texto, entidad (poliza | documento), entidad_id,
+          estimada, pagada, fecha_pago, numero_cuota, estado (de la póliza o del documento), poliza_id, documento_id,
+          vehiculo_id, flota_id, cliente_id, dominio, cliente}
+  vigencia: fin de vigencia de cada póliza no anulada (también las renovadas: ver estado).
+  cuota: pagadas (pagada=true, en el vencimiento que saldaron), la próxima impaga (real) y las siguientes
+         PROYECTADAS con la frecuencia de la póliza (estimada=true), sin pasar de cantidad_cuotas ni de vigencia_hasta.
+         Sin frecuencia o sin primer vencimiento no se proyecta.
+  documentacion: vencimiento de cada documento activo (renovados incluidos: ver estado).
+
+
+Opciones (solo administrador)
+-----------------------------
+GET    /api/opciones                 [A] -> Opciones
+PATCH  /api/opciones   {solo las claves que se cambian}   [A] -> Opciones
+         Cambia SOLO lo que viene (se puede guardar una sección por vez). Si una clave es inválida no se guarda ninguna.
+Claves (defecto):
+  Ritmo de las alertas: un par por tipo. aviso_* = "aparece N días antes" (entero 1-365); urgente_* = "pasa a
+  urgente/roja cuando faltan M días o menos" (entero 0-365; 0 = solo el último día). REGLA: urgente_* <= aviso_* del
+  mismo tipo; se valida contra el valor que queda guardado del otro, así que se puede mandar uno solo
+  (400 "...no puede ser mayor que el segundo" si no se cumple). Aceptan número o texto ("15").
+  aviso_vigencia 15, urgente_vigencia 3            aviso_vigencia define también el estado "por_vencer" de las pólizas.
+  aviso_cuota 7, urgente_cuota 3                   cuota / refacturación.
+  aviso_documentacion 30, urgente_documentacion 3  aviso_documentacion define también el "por_vencer" de los documentos.
+  (avisos_vigencia, la lista escalonada [30, 15, 7] de antes, YA NO EXISTE: se ignora si se manda. Las bases viejas
+  se migran solas al arrancar: aviso_vigencia = el mayor de la lista guardada.)
+  mail_destinatarios []         lista de mails (lista JSON o texto separado por comas/renglones); valida formato,
+                                se guardan en minúsculas; 400 si hay uno repetido.
+  smtp_servidor "", smtp_puerto 587 (1-65535), smtp_usuario "", smtp_remitente "" (mail; si falta se usa el usuario),
+  smtp_seguridad "tls" (tls = STARTTLS | ssl | ninguna).
+  smtp_password                 SOLO ESCRITURA: nunca vuelve. Vacía = deja la que estaba. smtp_password_borrar: true
+                                la saca. Se guarda CIFRADA (la clave está en data/clave_secretos.key, aparte de la
+                                base). Mandar la misma que ya estaba no cuenta como cambio.
+  resumen_dia "lunes" (lunes..domingo; acepta acentos y mayúsculas, se guarda "miercoles"/"sabado" sin acento),
+  resumen_hora "08:00" (HH:MM; acepta "8" o "8.30").
+Opciones = {aviso_vigencia, urgente_vigencia, aviso_cuota, urgente_cuota, aviso_documentacion, urgente_documentacion,
+            mail_destinatarios, smtp_servidor, smtp_puerto, smtp_usuario, smtp_remitente, smtp_seguridad, resumen_dia,
+            resumen_hora,
+            smtp_password_cargada: bool,
+            smtp_password_error: "" | mensaje   (no vacío = hay una cargada pero NO se puede descifrar: falta o cambió
+                                                 la clave de data/, p. ej. se copió solo la base. Mostrarlo tal cual;
+                                                 el mensaje pide volver a cargar la contraseña del mail),
+            mail_configurado: bool (servidor + remitente o usuario + al menos un destinatario)}
+Cada cambio queda en el historial: GET /api/historial/opciones/1.
+
+
+Mail semanal (solo administrador)
+---------------------------------
+Sale solo: el día y hora de Opciones; si la app estaba apagada, al arrancar; nunca dos veces el mismo período; si
+falla se reintenta a la hora. Sin cuenta o sin destinatarios no se intenta. El contenido son las alertas de hoy.
+SIN ALERTAS: si en el período normal no hay ninguna, el resumen mira UNA SEMANA MÁS (7 días sumados a cada aviso_*)
+y manda lo que aparezca, con el asunto "... sin vencimientos en el período habitual; N en la semana siguiente" y un
+párrafo que aclara que es lo que viene después. Si aun así no hay nada: "sin vencimientos próximos". Prueba, envío
+semanal y vista previa usan la MISMA regla.
+Contraseña que no se puede descifrar (falta data/clave_secretos.key): el envío semanal queda registrado con
+resultado "error" y ese mensaje (se reintenta a la hora); la prueba da 400 con el mensaje.
+POST   /api/mail/prueba   {mail (opcional: si no viene, a la lista de destinatarios)}   [A] -> Envío
+         Manda el resumen de hoy con asunto "[PRUEBA] ...". 400 si falta configurar, o si falló (queda registrado
+         igual, con el error).
+GET    /api/mail/envios?limite=50    [A] -> [Envío]   (más nuevo primero, máx. 500)
+GET    /api/mail/vista-previa        [A] -> {asunto, texto, html, cantidad_alertas, adelanto}   (lo que saldría hoy,
+         sin mandarlo; adelanto = true si son las de la semana extendida porque el período normal estaba vacío)
+GET    /api/mail/estado              [A] -> {programador_activo (false con AUTO_MAIL=0), configurado, resumen_dia,
+                                             resumen_hora, proximo ("AAAA-MM-DDTHH:MM"; si ya pasó y no salió, sale
+                                             en el próximo minuto; null sin configurar), ultimo_envio: Envío|null}
+Envío = {id, cuando, tipo (semanal | prueba), periodo (semanal: "AAAA-MM-DDTHH:MM"), legajo, usuario ("Sistema" en los
+         automáticos), destinatarios [mail], asunto, resultado (ok | error), error, cantidad_alertas, resumen (texto)}
