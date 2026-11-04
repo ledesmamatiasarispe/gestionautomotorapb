@@ -135,8 +135,14 @@ Reglas de negocio de UltraMantenimiento que conviene repetir en espíritu:
 (Foto del esqueleto tal como quedó. Lo que cambió después en main.py, db.py, servicios.py y tests/ está en el punto 7.)
 Resuelto: se COPIÓ la base de UltraMantenimiento (no se extrajo una común). Puerto 8097. Prefijo de variables AUTO_.
 Nombre visible provisorio "Gestión Automotor APB" (app/version.py NOMBRE), ejecutable "GestionAutomotorAPB"
-(app/version.py EXE_NOMBRE: lo usan compilar.py y el actualizador). VERSION = "0.1.0", REPO =
+(app/version.py EXE_NOMBRE: lo usan compilar.py y el actualizador). VERSION en app/version.py, REPO =
 "ledesmamatiasarispe/gestionautomotorapb". Token de la pantalla en localStorage 'auto_token'.
+
+Releases: v0.1.0 se etiquetó pero NO generó release: el workflow y el tag subieron en el mismo primer push y GitHub
+no disparó Actions. No se borró el tag (borrar tags remotos es destructivo): se publicó v0.1.1 en un push posterior.
+Para publicar: subir VERSION, commit, tag "v"+VERSION y UN solo push (git push origin main vX.Y.Z). NO consultar la
+API de GitHub en bucle para vigilar el release: la IP de la planta es compartida (60 consultas/hora, la agotan
+también los actualizadores); mirarlo en el navegador.
 
 Variables de entorno: AUTO_PUERTO (8097), AUTO_DB (por defecto ROOT/data/automotor.db), AUTO_NAVEGADOR=0 (compilada,
 no abre el navegador), AUTO_REPO (vacío = no busca actualizaciones), AUTO_API_ACTUALIZACION (probar el actualizador
