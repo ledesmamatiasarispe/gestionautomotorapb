@@ -174,3 +174,5 @@ PRINCIPIO: TRAZABILIDAD EN TODO (confirmado con el usuario)
   * Un vehículo está asegurado por pertenecer a la flota: "asegurado por" = compañía de la póliza vigente de la
     flota, y no aparece en "sin seguro vigente".)
 - (RESUELTO: siempre hay póliza; "asegurado por" se deduce de ella.)
+- (2026-11-04) Los clientes también pueden tener pólizas PERSONALES (no de un vehículo ni de una flota: vida, hogar,
+  accidentes personales...). Varias a la vez, con las mismas alertas de vigencia y cuotas.

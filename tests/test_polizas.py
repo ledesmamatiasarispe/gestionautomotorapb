@@ -1,5 +1,8 @@
 """Pólizas: número normalizado, superposición (directa y vía flota), renovación encadenada, estado, cuotas,
 "asegurado por", "sin seguro vigente" y la póliza original adjunta."""
+import sqlite3
+from datetime import date
+
 import pytest
 
 from app import polizas, servicios as sv
@@ -23,7 +26,7 @@ def test_alta_y_validaciones(api):
     cl = cliente(api)
     v = vehiculo(api, "AAA123", cl["id"])
     fl = flota(api, cl["id"])
-    assert "un vehículo o una flota" in error(poliza(api, "1"))
+    assert "personal es de un cliente" in error(poliza(api, "1"))   # sin vehículo ni flota: personal, pide el asegurado
     assert "un vehículo o una flota" in error(poliza(api, "1", vehiculo_id=v["id"], flota_id=fl["id"]))
     assert "posterior" in error(poliza(api, "1", desde="2026-05-01", hasta="2026-05-01", vehiculo_id=v["id"]))
     assert "cuotas" in error(poliza(api, "1", vehiculo_id=v["id"], cantidad_cuotas=0))
@@ -264,3 +267,78 @@ def test_eliminar_poliza_solo_admin(api):
     assert p4["creado_por"] == "Usuario 50"
     p4 = ok(api.post(f"/api/polizas/{p4['id']}/pagos", json={"fecha_pago": "2040-01-02"}, headers=h))
     assert p4["cuota_texto"] == "1 de 1 pagas"
+
+
+def test_poliza_personal(api):
+    """Sin vehículo ni flota: la póliza es del cliente (vida, hogar...). Puede tener varias a la vez y no lo cuentan
+    como seguro de ningún vehículo."""
+    cl = cliente(api)
+    v = vehiculo(api, "AAA123", cl["id"])
+    vida = ok(poliza(api, "500", cliente_id=cl["id"], cobertura="VIDA", cantidad_cuotas=12, frecuencia_refacturacion="mensual"))
+    assert (vida["tipo"], vida["cliente_id"], vida["vehiculo_id"], vida["flota_id"]) == ("personal", cl["id"], None, None)
+    ok(poliza(api, "501", cliente_id=cl["id"], cobertura="HOGAR"))   # mismas fechas: no choca con la otra personal
+    ok(poliza(api, "502", vehiculo_id=v["id"]))                      # ni con la del vehículo
+    assert ok(api.get(f"/api/vehiculos/{v['id']}"))["asegurado_por"]["numero"] == "502"
+    ficha = ok(api.get(f"/api/polizas/{vida['id']}"))
+    assert ficha["vehiculos_cubiertos"] == []
+    assert {p["numero"] for p in ok(api.get(f"/api/clientes/{cl['id']}"))["polizas"]} == {"500", "501", "502"}
+    assert [p["numero"] for p in ok(api.get("/api/polizas?q=hogar"))] == ["501"]
+    # renovar: sigue siendo personal y del mismo cliente
+    nueva = ok(api.post(f"/api/polizas/{vida['id']}/renovar", json={"numero": "600"}))
+    assert (nueva["tipo"], nueva["cliente_id"], nueva["cobertura"], nueva["vigencia_desde"]) == ("personal", cl["id"], "VIDA", "2027-01-01")
+    # editar sin vehículo ni flota la deja personal; el asegurado sigue siendo obligatorio
+    datos = {k: ficha[k] for k in polizas.CAMPOS}
+    assert ok(api.put(f"/api/polizas/{vida['id']}", json={**datos, "notas": "x"}))["tipo"] == "personal"
+    assert "personal es de un cliente" in error(api.put(f"/api/polizas/{vida['id']}", json={**datos, "cliente_id": None}))
+
+
+def test_poliza_personal_en_alertas_y_cronograma(api):
+    cl = cliente(api, "Gómez Ficticio, Ana")
+    p = ok(poliza(api, "700", desde=dias(-360), hasta=dias(5), cliente_id=cl["id"], cobertura="VIDA"))
+    alerta = next(a for a in ok(api.get("/api/alertas")) if a["poliza_id"] == p["id"])
+    assert "(personal: VIDA, Gómez Ficticio, Ana)" in alerta["texto"]
+    assert not [a for a in ok(api.get("/api/alertas")) if a["tipo"] == "sin_seguro"]   # no es de ningún vehículo
+    vencida = ok(poliza(api, "701", desde=dias(-360), hasta=dias(-3), cliente_id=cl["id"], cobertura="HOGAR"))
+    alerta = next(a for a in ok(api.get("/api/alertas")) if a["poliza_id"] == vencida["id"])
+    assert "el cliente quedó sin esa cobertura" in alerta["texto"]
+    d = date.fromisoformat(dias(5))
+    eventos = ok(api.get(f"/api/cronograma?anio={d.year}&mes={d.month}"))
+    assert any(e["poliza_id"] == p["id"] and "personal: VIDA" in e["texto"] for e in eventos["eventos"])
+
+
+def test_migracion_de_una_base_vieja_permite_personales(tmp_path, monkeypatch):
+    """Una base de la 0.1.x (CHECK vehículo O flota) se reconstruye al arrancar sin perder pólizas, pagos ni ids."""
+    from app import db
+    ruta = tmp_path / "vieja.db"
+    monkeypatch.setattr(db, "DB_PATH", ruta)
+    viejo = "CHECK ((vehiculo_id IS NULL) <> (flota_id IS NULL))"
+    conn = sqlite3.connect(ruta)
+    conn.executescript(db.ESQUEMA.replace("CHECK (vehiculo_id IS NULL OR flota_id IS NULL)", viejo))
+    conn.executescript("""
+        INSERT INTO companias (id, nombre) VALUES (1, 'Compañía Ficticia');
+        INSERT INTO clientes (id, apellido_nombre) VALUES (7, 'Ficticio, Ana');
+        INSERT INTO vehiculos (id, dominio) VALUES (3, 'AAA123');
+        INSERT INTO polizas (id, compania_id, numero, cliente_id, vehiculo_id, vigencia_desde, vigencia_hasta)
+             VALUES (42, 1, '1', 7, 3, '2026-01-01', '2027-01-01');
+        INSERT INTO polizas (id, compania_id, numero, cliente_id, vehiculo_id, vigencia_desde, vigencia_hasta, renueva_a_id)
+             VALUES (43, 1, '2', 7, 3, '2027-01-01', '2028-01-01', 42);
+        INSERT INTO poliza_pagos (poliza_id, numero_cuota, fecha_pago) VALUES (42, 1, '2026-01-01');""")
+    with pytest.raises(sqlite3.IntegrityError):   # así estaba: sin vehículo ni flota no entraba
+        conn.execute("INSERT INTO polizas (compania_id, numero, cliente_id, vigencia_desde, vigencia_hasta) "
+                     "VALUES (1, '3', 7, '2026-01-01', '2027-01-01')")
+    conn.close()
+    db.inicializar()
+    db.inicializar()   # idempotente
+    conn = sqlite3.connect(ruta)
+    assert viejo not in conn.execute("SELECT sql FROM sqlite_master WHERE name='polizas'").fetchone()[0]
+    assert conn.execute("SELECT id, vehiculo_id, renueva_a_id FROM polizas ORDER BY id").fetchall() == [(42, 3, None), (43, 3, 42)]
+    assert conn.execute("SELECT poliza_id FROM poliza_pagos").fetchall() == [(42,)]
+    indices = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='polizas'")}
+    assert {"ix_polizas_vehiculo", "ix_polizas_flota", "ix_polizas_renueva"} <= indices
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.execute("INSERT INTO polizas (compania_id, numero, cliente_id, vigencia_desde, vigencia_hasta) "
+                 "VALUES (1, '3', 7, '2026-01-01', '2027-01-01')")   # la personal ahora sí entra
+    with pytest.raises(sqlite3.IntegrityError):   # vehículo y flota juntos sigue sin entrar
+        conn.execute("INSERT INTO polizas (compania_id, numero, cliente_id, vehiculo_id, flota_id, vigencia_desde, "
+                     "vigencia_hasta) VALUES (1, '4', 7, 3, 1, '2026-01-01', '2027-01-01')")
+    conn.close()

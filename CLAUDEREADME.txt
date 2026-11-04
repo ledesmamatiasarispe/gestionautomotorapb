@@ -226,7 +226,8 @@ referencia para hacer las pantallas.
                      descripcion, activa.
   flotas             nombre (único por cliente, NOCASE), cliente_id, notas, activa.
   flota_vehiculos    (flota_id, vehiculo_id, desde, hasta): índice único del renglón abierto por vehículo.
-  polizas            compania_id + numero UNIQUE, cliente_id, vehiculo_id XOR flota_id (CHECK), cobertura, zona_riesgo,
+  polizas            compania_id + numero UNIQUE, cliente_id, vehiculo_id y flota_id nunca los dos (CHECK; ninguno =
+                     PERSONAL del cliente: vida, hogar, AP), cobertura, zona_riesgo,
                      vigencia_desde/hasta (CHECK hasta > desde), medio_pago, cantidad_cuotas (CHECK >= 1),
                      frecuencia_refacturacion (CHECK de la lista), primer_vencimiento, renueva_a_id, anulada,
                      motivo_anulacion, notas.
@@ -624,3 +625,14 @@ Contrato exacto en docs/api.txt (Opciones, Alertas, Documentación, Mail semanal
   - Verificado: chequeo 8.H con datos 0 huérfanos (50 escenarios, tour 27 pasos); prueba de punta a punta en Edge
     headless (guardar avisos, M > N rechazado, alta/corrección/renovación con número y foto, quitar y volver a subir,
     archivo inválido). Faltantes de la API: ninguno.
+
+PÓLIZAS PERSONALES (2026-11-04, pedido del usuario: "los clientes también pueden tener pólizas personales")
+  - Sin vehiculo_id ni flota_id: la póliza es del cliente (cliente_id obligatorio, no se deduce de un dueño). Lo que
+    asegura va en "cobertura" (vida, hogar, AP...). Campo derivado `tipo` = vehiculo | flota | personal (polizas.tipo).
+  - No entra en la regla de superposición (es de vehículos): un cliente puede tener varias personales a la vez, y no
+    cuentan para "asegurado por" / "sin seguro". Vigencia, cuotas, renovación, alertas y cronograma funcionan igual.
+  - "Qué cubre" en una frase tiene UNA sola fuente: polizas.que_cubre(p) (alertas, cronograma y mail la usan).
+  - Pantalla: tercera opción "Personal" en el formulario y botón "Nueva póliza personal" en la ficha del cliente.
+  - MIGRACIÓN: las bases 0.1.x tenían CHECK ((vehiculo_id IS NULL) <> (flota_id IS NULL)); db._permitir_polizas_personales
+    reconstruye la tabla al arrancar (tabla nueva, copiar, borrar, renombrar; mismos ids). La base real ya se migró
+    (respaldo: data/automotor_antes_de_polizas_personales_20261104.db).

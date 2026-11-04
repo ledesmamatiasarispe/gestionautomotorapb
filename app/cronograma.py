@@ -51,8 +51,7 @@ def _de_poliza(p: dict) -> dict:
 
 
 def _quien(p: dict) -> str:
-    cubre = p["dominio"] if p["vehiculo_id"] else f"flota '{p['flota']}'"
-    return f"póliza {p['numero']} de {p['compania']} ({cubre}, {p['cliente']})"
+    return f"póliza {p['numero']} de {p['compania']} ({polizas.que_cubre(p)}, {p['cliente']})"
 
 
 def _eventos(c, desde: str, hasta: str) -> list[dict]:

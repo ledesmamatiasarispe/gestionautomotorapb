@@ -61,10 +61,6 @@ def _nivel(dias: int, urgente: int, vencida: bool) -> str:
     return "vencida" if vencida else "urgente" if dias <= urgente else "proxima"
 
 
-def _que_cubre(p: dict) -> str:
-    return p["dominio"] if p["vehiculo_id"] else f"flota '{p['flota']}'"
-
-
 def alerta_vigencia(p: dict, hoy: str, aparece: int, urgente: int, sucedida: bool = False) -> dict | None:
     """p: una póliza de polizas._listar. sucedida: otra póliza ya cubre lo mismo desde el día en que esta termina."""
     if p["anulada"] or p["renovada_por_id"] or sucedida:
@@ -72,11 +68,12 @@ def alerta_vigencia(p: dict, hoy: str, aparece: int, urgente: int, sucedida: boo
     dias = _dias(p["vigencia_hasta"], hoy)
     if dias > aparece or -dias > VENCIDAS_VISIBLES:
         return None
-    quien = f"póliza {p['numero']} de {p['compania']} ({_que_cubre(p)}, {p['cliente']})"
+    quien = f"póliza {p['numero']} de {p['compania']} ({polizas.que_cubre(p)}, {p['cliente']})"
     if dias <= 0:
-        sin = "el vehículo quedó" if p["vehiculo_id"] else "los vehículos de la flota quedaron"
+        sin = {"vehiculo": "el vehículo quedó sin seguro", "flota": "los vehículos de la flota quedaron sin seguro",
+               "personal": "el cliente quedó sin esa cobertura"}[polizas.tipo(p)]
         texto = (f"Terminó la vigencia de la {quien} el {_dmy(p['vigencia_hasta'])} ({_cuando(dias)}) y no tiene "
-                 f"renovación: {sin} sin seguro.")
+                 f"renovación: {sin}.")
     else:
         texto = f"Vence la {quien} el {_dmy(p['vigencia_hasta'])} ({_cuando(dias)})."
     return _alerta("vigencia", p["vigencia_hasta"], dias, _nivel(dias, urgente, dias <= 0), "poliza", p["id"], texto,
@@ -93,7 +90,7 @@ def alerta_cuota(p: dict, hoy: str, aparece: int, urgente: int) -> dict | None:
     que = "Refacturación" if p["frecuencia_refacturacion"] != "ninguna" else "Cuota"
     verbo = "venció" if dias < 0 else "vence"
     texto = (f"{que} (cuota {p['proxima_cuota']} de {p['cantidad_cuotas']}) de la póliza {p['numero']} de "
-             f"{p['compania']} ({_que_cubre(p)}, {p['cliente']}): {verbo} el {_dmy(p['vencimiento_cuota'])} ({_cuando(dias)}).")
+             f"{p['compania']} ({polizas.que_cubre(p)}, {p['cliente']}): {verbo} el {_dmy(p['vencimiento_cuota'])} ({_cuando(dias)}).")
     return _alerta("cuota", p["vencimiento_cuota"], dias, _nivel(dias, urgente, dias < 0), "poliza", p["id"], texto,
                    poliza_id=p["id"], vehiculo_id=p["vehiculo_id"], flota_id=p["flota_id"], cliente_id=p["cliente_id"],
                    dominio=p["dominio"], cliente=p["cliente"], aviso=aparece, urgente_desde=urgente,
@@ -141,6 +138,8 @@ def ordenar(alertas: list[dict]) -> list[dict]:
 def _sucedida(p: dict, coberturas: list[dict], pols: list[dict]) -> bool:
     """¿Otra póliza ya cubre lo mismo desde el día en que esta termina? (cargada como nueva, no como renovación)."""
     h = p["vigencia_hasta"]
+    if polizas.tipo(p) == "personal":   # nada impide tener varias a la vez: solo la sucede su renovación
+        return False
     if p["vehiculo_id"]:
         return any(cob["vehiculo_id"] == p["vehiculo_id"] and cob["poliza_id"] != p["id"] and cob["desde"] <= h < cob["hasta"]
                    for cob in coberturas)

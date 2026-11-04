@@ -12,6 +12,7 @@ segundo en escribir recibía "database is locked" en vez del mensaje de la regla
 """
 import itertools
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -158,7 +159,8 @@ CREATE TABLE IF NOT EXISTS flota_vehiculos (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_flota_actual ON flota_vehiculos(vehiculo_id) WHERE hasta IS NULL;
 CREATE INDEX IF NOT EXISTS ix_flota_vehiculos_flota ON flota_vehiculos(flota_id);
 
--- La póliza cubre un vehículo O una flota (CHECK). Vigencia semiabierta [desde, hasta): la renovación empieza el día
+-- La póliza cubre un vehículo, una flota o ninguno de los dos (personal del cliente: vida, hogar, AP...), nunca
+-- vehículo y flota juntos (CHECK). Vigencia semiabierta [desde, hasta): la renovación empieza el día
 -- en que termina la anterior y no se superponen. Estado (vigente/por vencer/...) se deduce, no se guarda.
 CREATE TABLE IF NOT EXISTS polizas (
     id                       INTEGER PRIMARY KEY,
@@ -182,7 +184,7 @@ CREATE TABLE IF NOT EXISTS polizas (
     notas                    TEXT    NOT NULL DEFAULT '',
     {_AUD},
     UNIQUE (compania_id, numero),
-    CHECK ((vehiculo_id IS NULL) <> (flota_id IS NULL)),
+    CHECK (vehiculo_id IS NULL OR flota_id IS NULL),
     CHECK (vigencia_hasta > vigencia_desde)
 );
 CREATE INDEX IF NOT EXISTS ix_polizas_vehiculo ON polizas(vehiculo_id);
@@ -344,6 +346,7 @@ def inicializar() -> None:
     # executescript confirma por su cuenta: va fuera de transaccion() (son todos CREATE ... IF NOT EXISTS)
     conn = conectar()
     try:
+        _permitir_polizas_personales(conn)   # antes del ESQUEMA: este recrea los índices de la tabla reconstruida
         conn.executescript(ESQUEMA)
     finally:
         conn.close()
@@ -373,6 +376,34 @@ def _agregar_columnas(c: sqlite3.Connection) -> None:
     for tabla, columna, tipo in (("documentos", "numero", "TEXT NOT NULL DEFAULT ''"),):
         if columna not in {r[1] for r in c.execute(f"PRAGMA table_info({tabla})")}:
             c.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")
+
+
+def _permitir_polizas_personales(conn: sqlite3.Connection) -> None:
+    """Bases de la 0.1.x: la tabla polizas exigía vehículo O flota (CHECK), y SQLite no cambia un CHECK en el lugar.
+    Se reconstruye con el procedimiento que documenta SQLite (tabla nueva, copiar, borrar, renombrar) conservando los
+    ids, así los pagos, adjuntos, renovaciones e historial siguen apuntando a lo mismo. Idempotente."""
+    fila = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='polizas'").fetchone()
+    viejo = "CHECK ((vehiculo_id IS NULL) <> (flota_id IS NULL))"
+    if not fila or viejo not in fila["sql"]:
+        return
+    nuevo = re.sub(r"^CREATE TABLE\s+(IF NOT EXISTS\s+)?\"?polizas\"?", "CREATE TABLE polizas_nueva",
+                   fila["sql"].replace(viejo, "CHECK (vehiculo_id IS NULL OR flota_id IS NULL)"))
+    conn.execute("PRAGMA foreign_keys = OFF")   # fuera de toda transacción: adentro de una SQLite lo ignora
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(nuevo)
+        conn.execute("INSERT INTO polizas_nueva SELECT * FROM polizas")
+        conn.execute("DROP TABLE polizas")
+        conn.execute("ALTER TABLE polizas_nueva RENAME TO polizas")
+        if conn.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("La migración de pólizas dejó referencias rotas: no se aplicó.")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 def _crear_admin_inicial(c: sqlite3.Connection) -> None:

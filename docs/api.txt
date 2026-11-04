@@ -141,10 +141,12 @@ cuatrimestral|semestral|anual; por defecto ninguna), primer_vencimiento (vencimi
 REGLA: un vehículo no puede quedar cubierto por dos pólizas no anuladas que se superpongan (directa o vía flota):
 400 con el detalle de la que choca. Vigencia semiabierta: la que empieza el día que termina otra no choca.
 GET    /api/polizas?q=&estado=&compania_id=&cliente_id=&incluir_anuladas=false   [U] -> [Póliza]
-         q busca en número, dominio, asegurado y flota. estado: vigente|por_vencer|a_iniciar|vencida|renovada|anulada
+         q busca en número, dominio, asegurado, flota y cobertura. estado: vigente|por_vencer|a_iniciar|vencida|renovada|anulada
          (con estado=anulada trae las anuladas aunque incluir_anuladas sea false). Orden: vence más tarde primero.
 GET    /api/polizas/{id}                     [U] -> ficha (abajo)
 POST   /api/polizas            {campos}      [U] -> Póliza
+         vehiculo_id o flota_id (nunca los dos); sin ninguno es PERSONAL y cliente_id es obligatorio.
+         Cada Póliza trae tipo: vehiculo | flota | personal.
 PUT    /api/polizas/{id}       {campos}      [U] -> Póliza   (400 si está anulada; cantidad_cuotas >= cuotas pagadas)
 POST   /api/polizas/{id}/renovar   {numero (obligatorio) y lo que cambie}   [U] -> Póliza NUEVA
          Cubre lo mismo; por defecto desde = hasta anterior, mismo plazo, misma compañía/cobertura/zona/medio/cuotas/

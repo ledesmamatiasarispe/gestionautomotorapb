@@ -1,6 +1,8 @@
 """Pólizas: alta, edición, renovación encadenada, anulación, pagos de cuota y la póliza original adjunta.
 
-COBERTURA. Una póliza cubre un vehículo (vehiculo_id) o una flota (flota_id), nunca los dos (CHECK en la base).
+COBERTURA. Una póliza cubre un vehículo (vehiculo_id), una flota (flota_id) o ninguno de los dos: la PERSONAL del
+cliente (vida, hogar, accidentes personales...), donde lo asegurado lo dice la cobertura. Nunca vehículo y flota juntos
+(CHECK en la base). La regla de superposición es de vehículos: un cliente puede tener varias personales a la vez.
 Un vehículo está cubierto por una póliza de flota mientras pertenece a esa flota: el intervalo efectivo es la
 vigencia de la póliza recortada a la permanencia en la flota (flota_vehiculos.desde/hasta). _coberturas() arma esa
 lista para todos los vehículos o para uno, y de ahí salen las tres cosas que preguntan las demás pantallas:
@@ -58,6 +60,20 @@ def _sumar_meses(iso: str, meses: int) -> str:
     m = d.month - 1 + meses
     anio, mes = d.year + m // 12, m % 12 + 1
     return date(anio, mes, min(d.day, calendar.monthrange(anio, mes)[1])).isoformat()
+
+
+def tipo(p: dict) -> str:
+    """vehiculo, flota o personal: qué cubre una póliza (de cualquier fila con vehiculo_id y flota_id)."""
+    return "vehiculo" if p["vehiculo_id"] else "flota" if p["flota_id"] else "personal"
+
+
+def que_cubre(p: dict) -> str:
+    """Lo que cubre, en una frase corta para alertas, cronograma y mail (p: una póliza de _listar)."""
+    if p["vehiculo_id"]:
+        return p["dominio"]
+    if p["flota_id"]:
+        return f"flota '{p['flota']}'"
+    return f"personal: {p['cobertura']}" if p["cobertura"] else "personal"
 
 
 def _dias_por_vencer(c) -> int:
@@ -172,6 +188,7 @@ def _estado(p: dict, hoy: str, dias: int) -> str:
 def _completar(r, hoy: str, dias: int) -> dict:
     p = dict(r)
     p["estado"] = _estado(p, hoy, dias)
+    p["tipo"] = tipo(p)
     p["dias_para_vencer"] = (date.fromisoformat(p["vigencia_hasta"]) - date.fromisoformat(hoy)).days
     total, pagadas = p["cantidad_cuotas"], p["cuotas_pagadas"]
     if p["anulada"] or pagadas >= total:
@@ -201,8 +218,9 @@ def listar(*, q: str = "", estado: str = "", compania_id: int | None = None, cli
            incluir_anuladas: bool = False) -> list[dict]:
     where, params = ["1=1"], []
     if q:
-        where.append("(p.numero LIKE ? OR v.dominio LIKE ? OR cl.apellido_nombre LIKE ? OR f.nombre LIKE ?)")
-        params += [f"%{q.strip()}%"] * 4
+        where.append("(p.numero LIKE ? OR v.dominio LIKE ? OR cl.apellido_nombre LIKE ? OR f.nombre LIKE ? "
+                     "OR p.cobertura LIKE ?)")
+        params += [f"%{q.strip()}%"] * 5
     if compania_id:
         where.append("p.compania_id = ?")
         params.append(compania_id)
@@ -270,8 +288,8 @@ def _validar(c, datos: dict, actual: dict | None = None) -> dict:
 
     vehiculo_id = _id(datos.get("vehiculo_id"), "el vehículo", obligatorio=False)
     flota_id = _id(datos.get("flota_id"), "la flota", obligatorio=False)
-    if (vehiculo_id is None) == (flota_id is None):
-        raise ErrorDeNegocio("La póliza cubre un vehículo o una flota: elegir uno de los dos.")
+    if vehiculo_id and flota_id:
+        raise ErrorDeNegocio("La póliza cubre un vehículo o una flota, no los dos (sin ninguno es una póliza personal).")
     cliente_id = _id(datos.get("cliente_id"), "el asegurado", obligatorio=False)
     if vehiculo_id:
         v = _fila(c, "SELECT * FROM vehiculos WHERE id=?", (vehiculo_id,), "ese vehículo")
@@ -281,15 +299,16 @@ def _validar(c, datos: dict, actual: dict | None = None) -> dict:
             t = c.execute("SELECT cliente_id FROM vehiculo_titulares WHERE vehiculo_id=? AND hasta IS NULL",
                           (vehiculo_id,)).fetchone()
             cliente_id = t["cliente_id"] if t else None
-    else:
+    elif flota_id:
         f = _fila(c, "SELECT * FROM flotas WHERE id=?", (flota_id,), "esa flota")
         if _cambia(actual, "flota_id", flota_id):
             _exigir_activo(f, f"La flota '{f['nombre']}'", "activa")
         if cliente_id not in (None, f["cliente_id"]):
             raise ErrorDeNegocio("La póliza de una flota es del cliente dueño de la flota.")
         cliente_id = f["cliente_id"]
-    if cliente_id is None:
-        raise ErrorDeNegocio("Falta el asegurado.")
+    if cliente_id is None:   # personal: no hay dueño de quien deducirlo
+        raise ErrorDeNegocio("Falta el asegurado." if vehiculo_id or flota_id
+                             else "Falta el asegurado: una póliza personal es de un cliente.")
     cl = _fila(c, "SELECT * FROM clientes WHERE id=?", (cliente_id,), "ese cliente")
     if _cambia(actual, "cliente_id", cliente_id):
         _exigir_activo(cl, f"El cliente {cl['apellido_nombre']}")
@@ -313,7 +332,7 @@ def _validar(c, datos: dict, actual: dict | None = None) -> dict:
 def _exigir_sin_superposicion(c, d: dict, excepto: int | None = None) -> None:
     if d["vehiculo_id"]:
         _exigir_vehiculo_libre(c, d["vehiculo_id"], d["vigencia_desde"], d["vigencia_hasta"], excepto)
-    else:
+    elif d["flota_id"]:
         _exigir_flota_libre(c, d["flota_id"], d["vigencia_desde"], d["vigencia_hasta"], excepto)
 
 
@@ -355,7 +374,7 @@ def _duracion_igual(desde_ant: str, hasta_ant: str, desde: str) -> str:
 
 
 def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
-    """Póliza NUEVA (número nuevo) encadenada a la anterior, que no se toca. Cubre lo mismo (vehículo o flota);
+    """Póliza NUEVA (número nuevo) encadenada a la anterior, que no se toca. Cubre lo mismo (vehículo, flota o personal);
     por defecto empieza cuando termina la anterior, dura lo mismo y repite compañía, cobertura, zona, medio de pago,
     cuotas y frecuencia. El asegurado por defecto es el dueño actual (si se vendió, la renueva el nuevo)."""
     with transaccion() as c:
