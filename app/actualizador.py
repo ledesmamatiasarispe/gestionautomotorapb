@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 from . import db
@@ -52,11 +54,38 @@ def es_mas_nueva(etiqueta: str, actual: str = v.VERSION) -> bool:
     return _numeros(etiqueta) > _numeros(actual)
 
 
+@lru_cache(maxsize=1)
+def _contexto_ssl() -> ssl.SSLContext:
+    """Los certificados raíz de Windows MÁS los de certifi (la lista de Mozilla, viaja dentro del programa).
+    Windows no trae todas las raíces instaladas: las baja a medida que su propio navegador las pide, y Python no
+    dispara esa descarga. En una PC que nunca abrió GitHub con Edge faltaba la raíz y la búsqueda fallaba con
+    "unable to get local issuer certificate". Las de Windows siguen: ahí están las de un antivirus o proxy que revisa
+    el HTTPS de la empresa, que certifi no conoce."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except (ImportError, OSError):   # sin certifi queda el de Windows solo (como antes)
+        pass
+    return ctx
+
+
+SIN_CERTIFICADO = ("No se pudo verificar el certificado de GitHub desde esta PC. Suele ser un antivirus o un proxy que "
+                   "revisa las conexiones HTTPS. Probá abrir https://github.com en el navegador de esta PC y volver a "
+                   "buscar; si sigue, bajá el .zip desde la página del release y descomprimilo sobre la instalación "
+                   "(la carpeta data no se toca).")
+
+
 def _pedir(url: str, timeout: float = 10) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": v.EXE_NOMBRE + "/" + v.VERSION,
                                                "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310 (siempre https de GitHub)
-        return r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_contexto_ssl()) as r:   # noqa: S310 (https de GitHub)
+            return r.read()
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise ErrorDeNegocio(SIN_CERTIFICADO) from e
+        raise
 
 
 def _config(clave: str) -> str | None:
@@ -101,6 +130,8 @@ def buscar(forzar: bool = False) -> dict:
                     info["zip"] = {"nombre": zips[0], "url": assets[zips[0]]}
                     if zips[0] + ".sha256" in assets:
                         info["sha256"] = assets[zips[0] + ".sha256"]
+            except ErrorDeNegocio as e:   # el certificado: el mensaje ya dice qué hacer
+                info["error"] = str(e)
             except urllib.error.HTTPError as e:
                 # 404 en releases/latest: el repositorio existe pero todavía no publicó ninguna versión (no es una falla)
                 info["error"] = None if e.code == 404 else _explicar_http(e)

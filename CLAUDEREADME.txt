@@ -658,3 +658,18 @@ Renovar copia la lista; eliminar la póliza la borra; un cliente que asegura alg
   En una personal el cliente de la póliza es el TITULAR (la contrata) y puede NO estar asegurado (usuario): la pantalla
   lo llama "Titular" y solo está cubierto si figura en la lista ("Agregar también al titular" es un atajo opcional).
   Palabra: "titular", no "tomador" (preferencia del usuario).
+
+ACTUALIZADOR Y CERTIFICADOS (2026-11-04): en otra PC "unable to get local issuer certificate" al buscar actualización.
+  Causa: Windows no trae todas las raíces instaladas (las baja cuando su navegador las pide) y Python no dispara esa
+  descarga; también pasa con antivirus/proxy que inspeccionan HTTPS. Arreglo: actualizador._contexto_ssl() = raíces de
+  Windows + certifi (en requirements.txt; PyInstaller lo empaqueta con su hook). Si igual falla, SIN_CERTIFICADO
+  explica qué hacer. Una PC con 0.1.3 o anterior NO se puede autoactualizar a este arreglo si tiene el problema:
+  abrir https://github.com en Edge en esa PC (Windows baja la raíz) y reintentar, o bajar el .zip a mano.
+
+IMPORTAR DESDE OTRA INSTALACIÓN (v0.1.4, pedido del usuario: "un importador que pueda traer datos desde las versiones
+  viejas"): app/importar_version.py + tarjeta "Traer datos de otra instalación" en Opciones (solo admin). REEMPLAZA (no
+  fusiona; fusionar quedó sin hacer, discutir antes): valida la otra base (tablas propias + integrity_check, no la misma),
+  respalda lo de acá en data/respaldo_antes_de_importar_<fecha_hora>/ (base por backup API, adjuntos, clave), copia la
+  otra con la backup API de SQLite (origen abierto mode=ro), reemplaza adjuntos y clave (salvo que el .db elegido esté en
+  esta misma carpeta data) y corre db.inicializar() para migrarla. Queda en historial entidad "sistema", accion
+  "importacion_version". La ruta es de la PC SERVIDOR. Tests: tests/test_importar_version.py.

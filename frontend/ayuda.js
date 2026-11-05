@@ -405,6 +405,7 @@
       { si: esAdmin, el: () => enVista('#op-prueba'), titulo: 'Probar', texto: '<b>Mandar prueba</b> envía ahora el resumen de hoy (a un mail o a los destinatarios) para ver que la cuenta funciona. <b>Vista previa</b> muestra lo que saldría, sin mandarlo. Si en el período habitual no vence nada, el resumen trae lo de la semana siguiente y la vista previa lo marca como <b>adelanto</b>.' },
       { si: esAdmin, el: () => enVista('#op-envios'), titulo: 'Envíos', texto: 'Cada mail que salió (o falló, con el motivo), a quién y qué decía.' },
       { si: esAdmin, el: () => enVista('#op-doc-tipos'), titulo: 'Tipos de documentación', texto: 'VTV, licencia, oblea GNC… y los que quieras sumar, indicando si son de vehículos, de clientes o de los dos. Uno de baja ya no se ofrece, pero sus documentos siguen.' },
+      { si: esAdmin, el: () => enVista('#op-importar'), titulo: 'Traer datos de otra instalación', texto: 'Para pasar a esta versión los datos de una instalación anterior (la carpeta de la versión vieja, o la carpeta <b>data</b> de otra PC): se escribe la ruta en <b>esta PC servidor</b> y <b>Revisar</b> muestra qué se trae y qué hay acá. <b>Importar</b> reemplaza todo lo de acá (no lo suma) por la base, los adjuntos y la clave de la otra; antes lo respalda en la carpeta data. Después se entra con los usuarios de la base importada.' },
     ],
 
     // ── formularios del modal ──

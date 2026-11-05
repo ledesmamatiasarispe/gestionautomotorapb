@@ -339,6 +339,11 @@ párrafo que aclara que es lo que viene después. Si aun así no hay nada: "sin 
 semanal y vista previa usan la MISMA regla.
 Contraseña que no se puede descifrar (falta data/clave_secretos.key): el envío semanal queda registrado con
 resultado "error" y ese mensaje (se reintenta a la hora); la prueba da 400 con el mensaje.
+POST   /api/importar-version/revisar  {ruta}   [A] -> {ruta_base, importar {clientes, vehículos, ...}, actual {...},
+         adjuntos (cantidad), clave (bool)}   No toca nada. ruta: carpeta de la otra instalación, su data, o el .db.
+POST   /api/importar-version          {ruta}   [A] -> {importados {...}, respaldo (carpeta)}   REEMPLAZA base, adjuntos y
+         clave por los de la otra instalación (antes respalda los de acá en data/respaldo_antes_de_importar_<fecha>/) y
+         migra al esquema actual. Después valen los usuarios importados (la sesión de antes da 401).
 POST   /api/mail/prueba   {mail (opcional: si no viene, a la lista de destinatarios)}   [A] -> Envío
          Manda el resumen de hoy con asunto "[PRUEBA] ...". 400 si falta configurar, o si falló (queda registrado
          igual, con el error).

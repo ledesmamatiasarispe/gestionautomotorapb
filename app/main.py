@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (actualizador, adjuntos, alertas, auth, clientes, companias, correo, cronograma, documentacion, flotas,
-               opciones, polizas, servicios as sv, usuarios, vehiculos)
+               importar_version, opciones, polizas, servicios as sv, usuarios, vehiculos)
 from .db import inicializar
 from .version import NOMBRE, VERSION
 
@@ -548,6 +548,16 @@ def ver_opciones(u: dict = Admin):
 def guardar_opciones(body: dict = Body(...), u: dict = Admin):
     """Solo cambia las claves que vienen en el body."""
     return opciones.guardar(u, **{k: body[k] for k in opciones.CLAVES if k in body})
+
+
+@app.post("/api/importar-version/revisar")
+def revisar_importacion(body: dict = Body(...), u: dict = Admin):
+    return importar_version.revisar(body.get("ruta"))
+
+
+@app.post("/api/importar-version")
+def importar_otra_version(body: dict = Body(...), u: dict = Admin):
+    return importar_version.aplicar(u, body.get("ruta"))
 
 
 @app.post("/api/mail/prueba")

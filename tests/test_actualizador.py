@@ -136,3 +136,30 @@ def test_instalar_y_permisos(api, github):
     assert api.get("/api/actualizacion", headers=h).json()["preguntar"] is False
     assert api.post("/api/actualizacion/instalar", headers=h).status_code == 403
     assert api.post("/api/actualizacion/posponer", headers=h).status_code == 403
+
+
+def test_certificados_de_windows_y_de_certifi():
+    """La lista de certificados raíz suma la de certifi a la de Windows (una PC sin las raíces que Windows baja a
+    pedido daba "unable to get local issuer certificate")."""
+    import ssl
+    import certifi
+    ctx = act._contexto_ssl()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    solo_certifi = ssl.create_default_context(cafile=certifi.where()).cert_store_stats()["x509_ca"]
+    assert ctx.cert_store_stats()["x509_ca"] >= solo_certifi
+
+
+def test_certificado_que_no_se_puede_verificar_se_explica(api, monkeypatch):
+    import ssl
+
+    def sin_cert(req, timeout=None, context=None):
+        raise act.urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get local issuer certificate"))
+
+    monkeypatch.setattr(act.urllib.request, "urlopen", sin_cert)
+    monkeypatch.setattr(act.v, "REPO", "apb/automotor")
+    act._estado.clear()
+    a = api.post("/api/actualizacion/buscar").json()
+    assert a["error"] == act.SIN_CERTIFICADO and not a["disponible"]
+    with pytest.raises(act.ErrorDeNegocio, match="certificado de GitHub"):
+        act._pedir("https://x/zip")
+    act._estado.clear()
