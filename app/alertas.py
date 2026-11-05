@@ -70,8 +70,9 @@ def alerta_vigencia(p: dict, hoy: str, aparece: int, urgente: int, sucedida: boo
         return None
     quien = f"póliza {p['numero']} de {p['compania']} ({polizas.que_cubre(p)}, {p['cliente']})"
     if dias <= 0:
+        tipo = polizas.tipo(p)
         sin = {"vehiculo": "el vehículo quedó sin seguro", "flota": "los vehículos de la flota quedaron sin seguro",
-               "personal": "el cliente quedó sin esa cobertura"}[polizas.tipo(p)]
+               "personal": "el cliente quedó sin esa cobertura"}.get(tipo, f"el {tipo} quedó sin seguro")
         texto = (f"Terminó la vigencia de la {quien} el {_dmy(p['vigencia_hasta'])} ({_cuando(dias)}) y no tiene "
                  f"renovación: {sin}.")
     else:
@@ -138,7 +139,7 @@ def ordenar(alertas: list[dict]) -> list[dict]:
 def _sucedida(p: dict, coberturas: list[dict], pols: list[dict]) -> bool:
     """¿Otra póliza ya cubre lo mismo desde el día en que esta termina? (cargada como nueva, no como renovación)."""
     h = p["vigencia_hasta"]
-    if polizas.tipo(p) == "personal":   # nada impide tener varias a la vez: solo la sucede su renovación
+    if polizas.tipo(p) not in ("vehiculo", "flota"):   # personales y bienes: varias a la vez, solo la sucede su renovación
         return False
     if p["vehiculo_id"]:
         return any(cob["vehiculo_id"] == p["vehiculo_id"] and cob["poliza_id"] != p["id"] and cob["desde"] <= h < cob["hasta"]
@@ -156,7 +157,8 @@ def _calcular(c, hoy: str, extra: int = 0) -> list[dict]:
     alertas = []
     for p in pols:
         alertas.append(alerta_vigencia(p, hoy, *ritmo["vigencia"], sucedida=_sucedida(p, coberturas, pols)))
-        alertas.append(alerta_cuota(p, hoy, *ritmo["cuota"]))
+        if op["avisar_cuotas"]:   # apagado por defecto (opciones.py)
+            alertas.append(alerta_cuota(p, hoy, *ritmo["cuota"]))
     for d in documentacion._listar(c, "d.activo = 1 AND coalesce(v.activo, cl.activo) = 1 AND NOT EXISTS "
                                       "(SELECT 1 FROM documentos r WHERE r.renueva_a_id = d.id)", hoy=hoy):
         alertas.append(alerta_documento(d, hoy, *ritmo["documentacion"]))

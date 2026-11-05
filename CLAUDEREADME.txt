@@ -467,6 +467,9 @@ estilos al final de styles.css, pasos en ayuda.js. Alertas, cronograma, document
          "http://127.0.0.1:8098/static/_t.html?token=<token>" y leer el JSON del <pre> (resumen.huerfanos, y por escenario
          clave / aplican / total / huerfanos; "sinCubrir" = claves de PASOS que ningún escenario abrió).
       4. BORRAR frontend/_t.html y apagar el servidor.
+    Los datos de prueba tienen que incluir una póliza PERSONAL (con personas aseguradas) y una de un BIEN (celular), que
+    abren 4 escenarios propios, y avisar_cuotas PRENDIDO (de fábrica viene apagado y sin él no hay alertas de cuota).
+    "Ver anteriores" (ficha del vehículo) solo aparece si hay fotos reemplazadas.
     Con datos: 0 huérfanos. Con la base vacía solo quedan los que dependen de datos (tablas vacías, botones de filas,
     alertas, fichas que no se pueden abrir); en el tour, los pasos de ficha se muestran centrados.
 
@@ -636,3 +639,22 @@ PÓLIZAS PERSONALES (2026-11-04, pedido del usuario: "los clientes también pued
   - MIGRACIÓN: las bases 0.1.x tenían CHECK ((vehiculo_id IS NULL) <> (flota_id IS NULL)); db._permitir_polizas_personales
     reconstruye la tabla al arrancar (tabla nueva, copiar, borrar, renombrar; mismos ids). La base real ya se migró
     (respaldo: data/automotor_antes_de_polizas_personales_20261104.db).
+
+BIENES DEL CLIENTE (2026-11-04, usuario): pólizas de CELULAR (marca, modelo), HOGAR y CONSORCIO (domicilio), con
+número y vigencia como toda póliza. Son personales (sin vehículo ni flota) con polizas.bien = celular|hogar|consorcio
+y columnas marca/modelo/domicilio (solo se guardan las del bien elegido). polizas.BIENES (backend) y BIENES (app.js)
+dicen qué datos pide cada uno: mantener las dos iguales. tipo = vehiculo|flota|celular|hogar|consorcio|personal.
+Columnas nuevas por _agregar_columnas (no hace falta reconstruir la tabla).
+
+CUOTAS APAGADAS DE FÁBRICA (2026-11-04, usuario): opción avisar_cuotas (Opciones > Avisos, tarjeta de cuotas). Apaga
+juntas las alertas de cuota (y su renglón en el mail) y los eventos de cuota del cronograma. Los pagos se siguen
+cargando desde la ficha de la póliza. Ojo en opciones._leer: el tipo se compara con type() (bool no es int).
+
+PERSONAS ASEGURADAS (2026-11-04, usuario): una póliza PERSONAL (tipo personal, sin bien) lleva un cuadro con la lista
+de personas que asegura y un renglón de carga abajo. Tabla poliza_asegurados: cliente_id (el titular u otro cliente)
+XOR nombre (tercero) + documento opcional (7-8 dígitos); únicos por póliza (cliente y DNI). Un tercero con el DNI de un
+cliente cargado se guarda como ese cliente. Agregar/quitar: historial de la póliza (asegurado_alta/asegurado_baja).
+Renovar copia la lista; eliminar la póliza la borra; un cliente que asegura alguna póliza no se elimina.
+  En una personal el cliente de la póliza es el TITULAR (la contrata) y puede NO estar asegurado (usuario): la pantalla
+  lo llama "Titular" y solo está cubierto si figura en la lista ("Agregar también al titular" es un atajo opcional).
+  Palabra: "titular", no "tomador" (preferencia del usuario).

@@ -6,6 +6,10 @@ un aviso a través de _leer(c), que completa con los valores por defecto lo que 
 un administrador (main.py), y cada cambio queda en el historial (entidad "opciones", id 1) con la contraseña
 enmascarada.
 
+CUOTAS (decisión del usuario, 2026-11-04): avisar_cuotas prende o apaga JUNTAS las alertas de vencimiento de cuota
+(y por lo tanto su renglón en el mail) y sus eventos en el cronograma. Apagado por defecto. Apagado no toca las
+cuotas en sí: la ficha de la póliza las sigue mostrando y ahí se registran los pagos.
+
 RITMO DE LAS ALERTAS (decisión del usuario, 2026-11-04; reemplaza la lista escalonada 30/15/7 de vigencia): cada
 tipo tiene "aparece N días antes" (aviso_<tipo>) y "se pone roja / urgente cuando faltan M días o menos"
 (urgente_<tipo>), con M <= N. La alerta se muestra TODOS los días desde N. ritmo(op, tipo) es el ÚNICO lugar donde
@@ -35,6 +39,7 @@ MAX_DIAS_AVISO = 365
 DEFECTOS = {
     "aviso_vigencia": 15,               # la alerta de fin de vigencia aparece 15 días antes (usuario)
     "urgente_vigencia": 3,              # ...y se pone roja cuando faltan 3 o menos (usuario)
+    "avisar_cuotas": False,             # alertas y cronograma de cuotas: apagado por defecto (usuario)
     "aviso_cuota": 7,                   # cuota / refacturación (el N de siempre)
     "urgente_cuota": 3,                 # (decidido acá, igual que vigencia)
     "aviso_documentacion": 30,          # documentación (el N de siempre)
@@ -66,7 +71,7 @@ def _leer(c) -> dict:
             valor = json.loads(guardado[clave]) if clave in guardado else defecto
         except ValueError:
             valor = defecto
-        op[clave] = valor if isinstance(valor, type(defecto)) and not isinstance(valor, bool) else defecto
+        op[clave] = valor if type(valor) is type(defecto) else defecto   # type, no isinstance: True no es un número
     for aviso, urgente in RITMOS.values():   # un número mal guardado a mano no puede dejar sin avisos
         if not 1 <= op[aviso] <= MAX_DIAS_AVISO:
             op[aviso] = DEFECTOS[aviso]
@@ -130,6 +135,17 @@ def _sin_acentos(t: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", t) if unicodedata.category(ch) != "Mn")
 
 
+def _si_no(valor, campo: str) -> bool:
+    if isinstance(valor, bool):
+        return valor
+    t = _sin_acentos(str(valor if valor is not None else "").strip().lower())
+    if t in ("1", "true", "si", "on"):
+        return True
+    if t in ("0", "false", "no", "off", ""):
+        return False
+    raise ErrorDeNegocio(f"{campo}: '{valor}' no es sí ni no.")
+
+
 def _hora(valor) -> str:
     t = _texto(valor, "la hora del resumen")
     m = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?", t)
@@ -147,6 +163,7 @@ _VALIDAR = {
     "smtp_seguridad": lambda v: _opcion(str(v or "").strip().lower(), list(SEGURIDADES), "la seguridad SMTP"),
     "resumen_dia": lambda v: _opcion(_sin_acentos(str(v or "").strip().lower()), list(DIAS_SEMANA), "el día del resumen"),
     "resumen_hora": _hora,
+    "avisar_cuotas": lambda v: _si_no(v, "Avisar los vencimientos de cuota"),
 }
 for _tipo, (_aviso, _urgente) in RITMOS.items():
     _VALIDAR[_aviso] = lambda v, t=_tipo: _dias(v, f"los días antes en que aparece la alerta de {_NOMBRES[t]}")

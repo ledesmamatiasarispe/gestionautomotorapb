@@ -400,6 +400,16 @@ def eliminar_poliza(poliza_id: int, u: dict = Admin):
     return {"ok": True}
 
 
+@app.post("/api/polizas/{poliza_id}/asegurados")
+def agregar_asegurado(poliza_id: int, body: dict = Body(...), u: dict = Usuario):
+    return polizas.agregar_asegurado(u, poliza_id, **_campos(body, ("cliente_id", "nombre", "documento")))
+
+
+@app.delete("/api/polizas/{poliza_id}/asegurados/{asegurado_id}")
+def quitar_asegurado(poliza_id: int, asegurado_id: int, u: dict = Usuario):
+    return polizas.quitar_asegurado(u, poliza_id, asegurado_id)
+
+
 @app.post("/api/polizas/{poliza_id}/pagos")
 def pagar_cuota(poliza_id: int, body: dict = Body(...), u: dict = Usuario):
     return polizas.registrar_pago(u, poliza_id, **_campos(body, ("fecha_pago", "nuevo_vencimiento", "notas")))

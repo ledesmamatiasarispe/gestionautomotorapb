@@ -72,6 +72,7 @@ def eliminar(usuario: dict, cliente_id: int) -> None:
         usos = [que for que, sql in (("vehículos", "SELECT 1 FROM vehiculo_titulares WHERE cliente_id=?"),
                                      ("flotas", "SELECT 1 FROM flotas WHERE cliente_id=?"),
                                      ("pólizas", "SELECT 1 FROM polizas WHERE cliente_id=?"),
+                                     ("pólizas que lo aseguran", "SELECT 1 FROM poliza_asegurados WHERE cliente_id=?"),
                                      ("documentación", "SELECT 1 FROM documentos WHERE cliente_id=?"))
                 if c.execute(sql, (cliente_id,)).fetchone()]
         if usos:

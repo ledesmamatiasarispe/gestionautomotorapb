@@ -178,6 +178,7 @@ def test_una_sola_alerta_al_vencer_el_seguro(api):
 
 
 def test_cuota_desde_la_alerta_y_documentacion(api):
+    ok(api.patch("/api/opciones", json={"avisar_cuotas": True}))   # apagado de fábrica
     cl = cliente(api)
     v = vehiculo(api, "AAA123", cl["id"])
     p = ok(poliza(api, "1", desde=dias(-20), hasta=dias(340), vehiculo_id=v["id"], cantidad_cuotas=3,
@@ -206,3 +207,25 @@ def test_filtros(api):
     assert "elegir una de" in error(api.get("/api/alertas?tipo=otra"))
     assert "elegir una de" in error(api.get("/api/alertas?nivel=roja"))
     assert api.get("/api/alertas", headers={"Authorization": ""}).status_code == 401
+
+
+def test_cuotas_apagadas_de_fabrica_y_se_prenden_desde_opciones(api):
+    """Sin la opción: ni alerta ni cronograma de cuotas (la vigencia sí). Prendida, aparecen las dos."""
+    v = vehiculo(api, "AAA123", cliente(api)["id"])
+    p = ok(poliza(api, "1", desde=dias(-20), hasta=dias(10), vehiculo_id=v["id"], cantidad_cuotas=3,
+                  primer_vencimiento=dias(2)))
+    assert ok(api.get("/api/opciones"))["avisar_cuotas"] is False
+    d = date.fromisoformat(dias(2))
+
+    def ver():
+        alertas = {a["tipo"] for a in ok(api.get("/api/alertas")) if a["poliza_id"] == p["id"]}
+        eventos = {e["tipo"] for e in ok(api.get(f"/api/cronograma?anio={d.year}&mes={d.month}"))["eventos"]
+                   if e["poliza_id"] == p["id"] and e["fecha"] == dias(2)}
+        return alertas, eventos
+
+    assert ver() == ({"vigencia"}, set())
+    ok(api.patch("/api/opciones", json={"avisar_cuotas": True}))
+    assert ver() == ({"vigencia", "cuota"}, {"cuota"})
+    assert "no es sí ni no" in error(api.patch("/api/opciones", json={"avisar_cuotas": "quizás"}))
+    ok(api.patch("/api/opciones", json={"avisar_cuotas": "no"}))
+    assert ver() == ({"vigencia"}, set())

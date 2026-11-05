@@ -159,8 +159,8 @@ CREATE TABLE IF NOT EXISTS flota_vehiculos (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_flota_actual ON flota_vehiculos(vehiculo_id) WHERE hasta IS NULL;
 CREATE INDEX IF NOT EXISTS ix_flota_vehiculos_flota ON flota_vehiculos(flota_id);
 
--- La póliza cubre un vehículo, una flota o ninguno de los dos (personal del cliente: vida, hogar, AP...), nunca
--- vehículo y flota juntos (CHECK). Vigencia semiabierta [desde, hasta): la renovación empieza el día
+-- La póliza cubre un vehículo, una flota, un BIEN del cliente (bien = celular con marca y modelo; hogar o consorcio
+-- con domicilio) o nada de eso (personal del cliente: vida, AP...), nunca vehículo y flota juntos (CHECK). Vigencia semiabierta [desde, hasta): la renovación empieza el día
 -- en que termina la anterior y no se superponen. Estado (vigente/por vencer/...) se deduce, no se guarda.
 CREATE TABLE IF NOT EXISTS polizas (
     id                       INTEGER PRIMARY KEY,
@@ -182,6 +182,10 @@ CREATE TABLE IF NOT EXISTS polizas (
     anulada                  INTEGER NOT NULL DEFAULT 0,
     motivo_anulacion         TEXT    NOT NULL DEFAULT '',
     notas                    TEXT    NOT NULL DEFAULT '',
+    bien                     TEXT    NOT NULL DEFAULT '' CHECK (bien IN ('', 'celular', 'hogar', 'consorcio')),   -- '' = lo dicen vehiculo/flota, o personal
+    marca                    TEXT    NOT NULL DEFAULT '',   -- del celular
+    modelo                   TEXT    NOT NULL DEFAULT '',
+    domicilio                TEXT    NOT NULL DEFAULT '',   -- del hogar o del consorcio
     {_AUD},
     UNIQUE (compania_id, numero),
     CHECK (vehiculo_id IS NULL OR flota_id IS NULL),
@@ -218,6 +222,24 @@ CREATE TABLE IF NOT EXISTS poliza_adjuntos (
     {_AUD}
 );
 CREATE INDEX IF NOT EXISTS ix_poliza_adjuntos ON poliza_adjuntos(poliza_id);
+
+-- Personas que asegura una póliza PERSONAL (vida, AP...): un cliente del sistema (cliente_id; sus datos salen de la
+-- ficha del cliente) o un tercero (nombre y DNI opcional), nunca los dos (CHECK). Agregar y quitar queda en el
+-- historial de la póliza.
+CREATE TABLE IF NOT EXISTS poliza_asegurados (
+    id         INTEGER PRIMARY KEY,
+    poliza_id  INTEGER NOT NULL REFERENCES polizas(id),
+    cliente_id INTEGER REFERENCES clientes(id),
+    nombre     TEXT    NOT NULL DEFAULT '',
+    documento  TEXT    NOT NULL DEFAULT '',   -- del tercero, solo dígitos; '' = sin cargar
+    {_AUD},
+    CHECK ((cliente_id IS NULL) <> (nombre = ''))
+);
+CREATE INDEX IF NOT EXISTS ix_poliza_asegurados ON poliza_asegurados(poliza_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_poliza_asegurado_cliente ON poliza_asegurados(poliza_id, cliente_id)
+    WHERE cliente_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_poliza_asegurado_documento ON poliza_asegurados(poliza_id, documento)
+    WHERE documento <> '';
 
 -- Documentación con vencimiento (VTV, licencia, oblea GNC...). Catálogo editable de tipos; aplica_a dice de quién
 -- puede ser (la VTV es del vehículo, la licencia de la persona).
@@ -373,7 +395,11 @@ def inicializar() -> None:
 def _agregar_columnas(c: sqlite3.Connection) -> None:
     """Columnas que se sumaron después de crear la base: CREATE TABLE IF NOT EXISTS no las agrega solo.
     Cada columna nueva va en ESQUEMA y acá, como (tabla, columna, tipo)."""
-    for tabla, columna, tipo in (("documentos", "numero", "TEXT NOT NULL DEFAULT ''"),):
+    for tabla, columna, tipo in (("documentos", "numero", "TEXT NOT NULL DEFAULT ''"),
+                                 ("polizas", "bien", "TEXT NOT NULL DEFAULT '' CHECK (bien IN ('', 'celular', 'hogar', 'consorcio'))"),
+                                 ("polizas", "marca", "TEXT NOT NULL DEFAULT ''"),
+                                 ("polizas", "modelo", "TEXT NOT NULL DEFAULT ''"),
+                                 ("polizas", "domicilio", "TEXT NOT NULL DEFAULT ''")):
         if columna not in {r[1] for r in c.execute(f"PRAGMA table_info({tabla})")}:
             c.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")
 

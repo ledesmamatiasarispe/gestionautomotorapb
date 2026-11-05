@@ -504,7 +504,14 @@ const enlaceCliente = (id, nombre) => id ? `<a onclick="irA('clientes/${id}')">$
 const enlaceVehiculo = (id, dominio) => id ? `<a onclick="irA('vehiculos/${id}')"><b>${esc(dominio)}</b></a>` : nada;
 const enlaceFlota = (id, nombre) => id ? `<a onclick="irA('flotas/${id}')">${esc(nombre)}</a>` : nada;
 const cubre = p => p.vehiculo_id ? enlaceVehiculo(p.vehiculo_id, p.dominio) : p.flota_id ? `Flota ${enlaceFlota(p.flota_id, p.flota)}`
+  : BIENES[p.tipo] ? esc([BIENES[p.tipo].nombre, ...BIENES[p.tipo].datos.map(([k]) => p[k])].filter(Boolean).join(' '))
   : `Personal${p.cobertura ? ': ' + esc(p.cobertura) : ''}`;
+/** Lo que cubre una póliza que no es de un vehículo ni de una flota: los mismos que polizas.BIENES (backend). */
+const BIENES = {
+  celular: { nombre: 'Celular', datos: [['marca', 'Marca del celular'], ['modelo', 'Modelo del celular']] },
+  hogar: { nombre: 'Hogar', datos: [['domicilio', 'Domicilio del hogar']] },
+  consorcio: { nombre: 'Consorcio', datos: [['domicilio', 'Domicilio del consorcio']] },
+};
 
 /** Tabla de pólizas (lista, fichas e inicio). Con `clave`, las anuladas quedan ocultas tras "Ver ocultos". */
 function tablaPolizas(polizas, clave, { sinAsegurado = false } = {}) {
@@ -675,7 +682,7 @@ async function fichaCliente(id) {
       ${c.flotas.length ? `${casillaOcultos('cl-flotas', c.flotas.filter(f => !f.activa).length)}<table ${tablaOcultos('cl-flotas')}><thead><tr><th>Flota</th><th>Vehículos</th><th>Notas</th></tr></thead><tbody>
         ${c.flotas.map(f => `<tr class="${f.activa ? '' : 'baja'}"><td>${enlaceFlota(f.id, f.nombre)}</td><td>${miles(f.vehiculos)}</td><td>${esc(f.notas)}</td></tr>`).join('')}
       </tbody></table>` : vacio('No tiene flotas.')}</div>
-    <div class="tarjeta tabla-wrap" id="cl-polizas">${titulo('Pólizas', c.activo ? `<button class="chico" onclick="modalPoliza(null, { cliente_id: ${c.id} })">Nueva póliza personal</button>` : '')}
+    <div class="tarjeta tabla-wrap" id="cl-polizas">${titulo('Pólizas', c.activo ? `<button class="chico" onclick="modalPoliza(null, { cliente_id: ${c.id} })">Nueva póliza del cliente</button>` : '')}
       ${tablaPolizas(c.polizas, 'cl-pol', { sinAsegurado: true })}</div>
     ${tarjetaDocumentos('cl-docs', docs, { cliente_id: c.id }, c.activo)}
     ${tarjetaHistorial(c.historial)}`;
@@ -941,15 +948,17 @@ async function modalPoliza(p, en = {}) {
   const vehiculoId = renovar ? null : p ? p.vehiculo_id : en.vehiculo_id;
   const flotaId = renovar ? null : p ? p.flota_id : en.flota_id;
   // qué cubre al abrir: lo de la póliza que se edita, o lo que dice desde dónde se abrió (vehículo por defecto)
-  const cubreAl = p ? p.tipo : flotaId ? 'flota' : en.cliente_id ? 'personal' : 'vehiculo';
+  const cubreAl = p ? p.tipo : flotaId ? 'flota' : en.cliente_id ? 'celular' : 'vehiculo';
   const radio = (valor, texto) => `<label class="check"><input type="radio" name="_cubre" value="${valor}" ${cubreAl === valor ? 'checked' : ''}> ${texto}</label>`;
   const val = k => renovar && ['numero', 'primer_vencimiento', 'notas', 'vigencia_hasta'].includes(k) ? ''
     : renovar && k === 'cliente_id' ? (p.tipo === 'vehiculo' ? '' : p.cliente_id)   // la de un vehículo: el dueño de hoy
     : renovar && k === 'vigencia_desde' ? p.vigencia_hasta
     : !p && k === 'cliente_id' ? en.cliente_id ?? '' : p?.[k] ?? '';
   const cobertura = renovar
-    ? `<p class="ancho">Cubre lo mismo que la anterior: ${p.tipo === 'vehiculo' ? `el vehículo <b>${esc(p.dominio)}</b>` : p.tipo === 'flota' ? `la flota <b>${esc(p.flota)}</b>` : 'es una póliza <b>personal</b> del cliente'}.</p>`
-    : `<div class="ancho cubre"><span class="sutil">Cubre</span>${radio('vehiculo', 'Un vehículo')}${radio('flota', 'Una flota')}${radio('personal', 'Personal (vida, hogar, AP…)')}</div>
+    ? `<p class="ancho">Cubre lo mismo que la anterior: ${p.tipo === 'vehiculo' ? `el vehículo <b>${esc(p.dominio)}</b>` : p.tipo === 'flota' ? `la flota <b>${esc(p.flota)}</b>` : BIENES[p.tipo] ? `<b>${cubre(p)}</b>` : 'es una póliza <b>personal</b> del cliente'}.</p>`
+    : `<div class="ancho cubre"><span class="sutil">Cubre</span>${radio('vehiculo', 'Un vehículo')}${radio('flota', 'Una flota')}${Object.entries(BIENES).map(([k, b]) => radio(k, 'Un ' + b.nombre.toLowerCase())).join('')}${radio('personal', 'Personal (vida, AP…)')}</div>
+      ${cInput('marca', 'Marca del celular', val('marca'), '', 'oculto')}${cInput('modelo', 'Modelo del celular', val('modelo'), '', 'oculto')}
+      ${cInput('domicilio', 'Domicilio', val('domicilio'), '', 'ancho oculto')}
       ${cSelect('vehiculo_id', 'Vehículo', activosO(vehiculos, vehiculoId).map(v => [v.id, `${v.dominio} — ${[v.marca, v.modelo].filter(Boolean).join(' ')}${v.cliente ? ' — ' + v.cliente : ''}`]),
         vehiculoId, 'Elegí el vehículo…', '', 'ancho' + (cubreAl === 'vehiculo' ? '' : ' oculto'))}
       ${cSelect('flota_id', 'Flota', activosO(flotas, flotaId, 'activa').map(f => [f.id, `${f.nombre} — ${f.cliente}`]), flotaId, 'Elegí la flota…', '', 'ancho' + (cubreAl === 'flota' ? '' : ' oculto'))}`;
@@ -957,7 +966,7 @@ async function modalPoliza(p, en = {}) {
     ${cSelect('compania_id', 'Compañía', activosO(companias, val('compania_id'), 'activa').map(c => [c.id, c.nombre]), val('compania_id'), 'Elegí la compañía…', 'required')}
     ${cInput('numero', renovar ? 'Número de la póliza NUEVA' : 'Número de póliza', val('numero'), 'required inputmode="numeric"')}
     ${cobertura}
-    ${cSelect('cliente_id', 'Asegurado (tomador)', paresClientes(clientes, val('cliente_id')), val('cliente_id'),
+    ${cSelect('cliente_id', 'Asegurado (titular)', paresClientes(clientes, val('cliente_id')), val('cliente_id'),
       renovar ? 'El dueño actual (por defecto)' : 'El dueño del vehículo o de la flota (por defecto)', '', 'ancho')}
     ${cInput('cobertura', 'Cobertura (en una personal, qué asegura: vida, hogar, AP…)', val('cobertura'), 'list="dl-cobertura"')}${lista('dl-cobertura', SUGERENCIAS.cobertura)}
     ${cInput('zona_riesgo', 'Zona de riesgo', val('zona_riesgo'))}
@@ -973,6 +982,7 @@ async function modalPoliza(p, en = {}) {
       const tipo = form.querySelector('[name=_cubre]:checked')?.value;
       if (tipo !== 'vehiculo') d.vehiculo_id = '';
       if (tipo !== 'flota') d.flota_id = '';
+      d.bien = BIENES[tipo] ? tipo : '';
     }
     delete d._cubre;
     let r;
@@ -982,15 +992,47 @@ async function modalPoliza(p, en = {}) {
     if (en.volver) refrescar(en.volver); else irA('polizas/' + r.id);
   }, renovar ? 'Renovar' : 'Guardar', renovar ? '<p class="sutil">Se precargaron los datos de la anterior. La anterior no se toca: queda en la cadena de renovaciones.</p>' : '');
   f.dataset.modo = renovar ? 'renovar' : p ? 'editar' : 'alta';
-  // en una personal no hay dueño de quien deducir el asegurado: se pide, y el texto "por defecto" ya no aplica
+  // en una personal o un bien no hay dueño de quien deducir el asegurado: se pide, y el texto "por defecto" ya no aplica
   const segunCubre = () => {
     const tipo = f.querySelector('[name=_cubre]:checked').value;
+    const delCliente = tipo !== 'vehiculo' && tipo !== 'flota';
     f.elements.vehiculo_id.closest('label').classList.toggle('oculto', tipo !== 'vehiculo');
     f.elements.flota_id.closest('label').classList.toggle('oculto', tipo !== 'flota');
-    f.elements.cliente_id.required = tipo === 'personal';
-    f.elements.cliente_id.options[0].textContent = tipo === 'personal' ? 'Elegí el cliente…' : 'El dueño del vehículo o de la flota (por defecto)';
+    const pide = Object.fromEntries(BIENES[tipo]?.datos ?? []);
+    for (const k of ['marca', 'modelo', 'domicilio']) {
+      f.elements[k].closest('label').classList.toggle('oculto', !(k in pide));
+      f.elements[k].required = k in pide;
+      if (k in pide) f.elements[k].closest('label').firstChild.textContent = pide[k] + ' ';
+    }
+    f.elements.cliente_id.required = delCliente;
+    // en una personal el cliente CONTRATA la póliza, pero puede no estar entre las personas que asegura
+    f.elements.cliente_id.closest('label').firstChild.textContent = tipo === 'personal' ? 'Titular (contrata la póliza) ' : 'Asegurado (titular) ';
+    f.elements.cliente_id.options[0].textContent = delCliente ? 'Elegí el cliente…' : 'El dueño del vehículo o de la flota (por defecto)';
   };
   if (!renovar) { f.querySelectorAll('[name=_cubre]').forEach(r => r.addEventListener('change', segunCubre)); segunCubre(); }
+}
+
+/** Las personas que asegura una póliza personal: la lista y, abajo, el renglón para cargar otra (un tercero con
+ *  nombre y DNI opcional; si el DNI es de un cliente cargado, queda como ese cliente). Cada cambio se guarda al toque. */
+function tarjetaAsegurados(p) {
+  const editable = !p.anulada;
+  const titularEsta = p.asegurados.some(a => a.cliente_id === p.cliente_id);
+  return `<div class="tarjeta tabla-wrap" id="po-asegurados">${titulo('Personas aseguradas', editable && !titularEsta
+      ? `<button class="chico" onclick="agregarAsegurado(${p.id}, { cliente_id: ${p.cliente_id} })">Agregar también al titular</button>` : '')}
+    <p class="sutil chico">A quiénes cubre la póliza. El titular (${esc(p.cliente)}) la contrata, pero no está asegurado salvo que figure en esta lista.</p>
+    ${p.asegurados.length ? '' : '<p class="sutil">Todavía no hay personas cargadas.</p>'}
+    <table class="lista-editable"><thead><tr><th>Nombre</th><th>DNI</th><th></th></tr></thead>
+      <tbody>${p.asegurados.map(a => `<tr><td>${a.cliente_id ? enlaceCliente(a.cliente_id, a.nombre) : esc(a.nombre)}
+          ${a.cliente_id === p.cliente_id ? ' <span class="chip">Titular</span>' : a.cliente_id ? ' <span class="chip">Cliente</span>' : ''}</td>
+        <td>${esc(a.documento)}</td>
+        <td>${editable ? `<button type="button" class="chico peligro" onclick="hacer('/api/polizas/${p.id}/asegurados/${a.id}', { metodo: 'DELETE', pregunta: '¿Quitar a esta persona de la póliza? Queda registrado en el historial.', listo: 'Persona quitada.' })">Quitar</button>` : ''}</td></tr>`).join('')}</tbody>
+      ${editable ? `<tfoot><tr><td><input id="as-nombre" placeholder="Nombre y apellido" onkeydown="if (event.key === 'Enter') agregarAsegurado(${p.id})"></td>
+        <td><input id="as-documento" placeholder="DNI (opcional)" inputmode="numeric" onkeydown="if (event.key === 'Enter') agregarAsegurado(${p.id})"></td>
+        <td><button type="button" class="chico" onclick="agregarAsegurado(${p.id})">Agregar</button></td></tr></tfoot>` : ''}</table></div>`;
+}
+function agregarAsegurado(polizaId, datos) {
+  datos ??= { nombre: $('#as-nombre').value, documento: $('#as-documento').value };
+  return hacer(`/api/polizas/${polizaId}/asegurados`, { datos, listo: 'Persona agregada.' }).then(() => $('#as-nombre')?.focus());
 }
 
 function modalAnular(p) {
@@ -1045,7 +1087,7 @@ async function fichaPoliza(id) {
         ${soloAdmin(`<button class="peligro" onclick="hacer('/api/polizas/${p.id}', { metodo: 'DELETE', pregunta: '¿Eliminar esta póliza? Es solo para una cargada por error, sin pagos ni renovación.', listo: 'Póliza eliminada.', ir: 'polizas' })">Eliminar</button>`)}</div></div>
     ${p.anulada ? `<div class="tarjeta aviso-rojo"><b>Anulada.</b> Motivo: ${esc(p.motivo_anulacion)}</div>` : ''}
     <div class="tarjeta" id="po-datos"><h3>Datos</h3>${datos([['Compañía', `<a onclick="irA('companias/${p.compania_id}')">${esc(p.compania)}</a>`], ['Número', `<b>${esc(p.numero)}</b>`],
-      ['Asegurado', enlaceCliente(p.cliente_id, p.cliente)], ['Cubre', cubre(p)], ['Cobertura', esc(p.cobertura)], ['Zona de riesgo', esc(p.zona_riesgo)],
+      [p.tipo === 'personal' ? 'Titular' : 'Asegurado', enlaceCliente(p.cliente_id, p.cliente)], ['Cubre', cubre(p)], ...(BIENES[p.tipo]?.datos ?? []).map(([k, t]) => [t, esc(p[k])]), ['Cobertura', esc(p.cobertura)], ['Zona de riesgo', esc(p.zona_riesgo)],
       ['Vigencia desde', fecha(p.vigencia_desde)], ['Vigencia hasta', fecha(p.vigencia_hasta)], ['Medio de pago', esc(p.medio_pago)],
       ['Plan de pagos', `${miles(p.cantidad_cuotas)} cuota${p.cantidad_cuotas === 1 ? '' : 's'}`], ['Refacturación', esc(frec ? frec[1] : p.frecuencia_refacturacion)],
       ['Vencimiento de la cuota 1', fecha(p.primer_vencimiento)], ['Notas', esc(p.notas)]])}${auditoria(p)}</div>
@@ -1065,7 +1107,7 @@ async function fichaPoliza(id) {
             ${chipEstado(x.estado)}</div>`).join('') : '<p class="sutil">No renueva a otra ni fue renovada todavía.</p>'}</div>
     </div>
     <div class="grilla">
-      ${p.tipo === 'personal' ? '' : `<div class="tarjeta tabla-wrap" id="po-cubiertos"><h3>Vehículos cubiertos</h3>${p.vehiculos_cubiertos.length ? `<table><thead><tr><th>Dominio</th><th>Desde</th><th>Hasta</th></tr></thead><tbody>
+      ${p.tipo === 'personal' ? tarjetaAsegurados(p) : p.tipo !== 'vehiculo' && p.tipo !== 'flota' ? '' : `<div class="tarjeta tabla-wrap" id="po-cubiertos"><h3>Vehículos cubiertos</h3>${p.vehiculos_cubiertos.length ? `<table><thead><tr><th>Dominio</th><th>Desde</th><th>Hasta</th></tr></thead><tbody>
         ${p.vehiculos_cubiertos.map(v => `<tr><td>${enlaceVehiculo(v.vehiculo_id, v.dominio)}</td><td>${fecha(v.desde)}</td><td>${fecha(v.hasta)}</td></tr>`).join('')}</tbody></table>`
         : vacio(p.flota_id ? 'La flota no tuvo vehículos durante la vigencia.' : 'Sin vehículos.')}</div>`}
       <div class="tarjeta" id="po-adjunto">${titulo('Póliza original', p.adjunto && !p.anulada ? `<button class="chico peligro" onclick="hacer('/api/poliza-adjuntos/${p.adjunto.id}/baja', { pregunta: '¿Dar de baja el archivo adjunto? No se borra: queda entre los anteriores.', listo: 'Adjunto dado de baja.' })">Dar de baja</button>` : '')}
@@ -1529,7 +1571,7 @@ const formSeccion = (id, cuerpo, boton) => `<form id="${id}">${cuerpo}<p class="
 // el ritmo de las alertas: un par aviso_<tipo> / urgente_<tipo> por tipo (las claves de la API)
 const RITMOS = [
   ['vigencia', 'Fin de vigencia', 'N define también cuándo una póliza pasa a "por vencer".'],
-  ['cuota', 'Cuota / refacturación', 'Una cuota vencida sin pagar sigue avisando hasta que se carga el pago.'],
+  ['cuota', 'Cuota / refacturación', 'Apagado (de fábrica): ni alertas ni cronograma de cuotas; los pagos se cargan desde la ficha de la póliza. Prendido, una cuota vencida sin pagar sigue avisando hasta que se carga el pago.'],
   ['documentacion', 'Documentación', 'N define también cuándo un documento pasa a "por vencer".'],
 ];
 /** El aviso de que la contraseña SMTP cargada no se puede leer (falta o cambió la clave de data/): tal cual lo manda el servidor. */
@@ -1543,11 +1585,14 @@ const SECCIONES_OPCIONES = {
       <p class="sutil">Cada alerta <b>aparece</b> N días antes del vencimiento y se ve todos los días desde ahí, en la app y en el mail;
         se pone <b>en rojo</b> (urgente) cuando faltan M días o menos. Valen para todas las pólizas y documentos.</p>
       ${formSeccion('f-op-avisos', `<div class="ritmos">${RITMOS.map(([t, nombre, nota]) => `<fieldset class="ritmo" id="op-ritmo-${t}"><legend>${nombre}</legend>
+        ${t === 'cuota' ? `<label class="check" id="op-avisar-cuotas"><input type="checkbox" name="avisar_cuotas" ${op.avisar_cuotas ? 'checked' : ''}>
+          Avisar los vencimientos de cuota (alertas, mail y cronograma)</label>` : ''}
         <div class="campos">${cInput('aviso_' + t, 'Aparece N días antes', op['aviso_' + t], 'inputmode="numeric"')}
           ${cInput('urgente_' + t, 'En rojo cuando faltan M días o menos', op['urgente_' + t], 'inputmode="numeric"')}</div>
         <p class="sutil chico">${nota}</p></fieldset>`).join('')}</div>
         <p class="sutil chico">N va de 1 a 365; M de 0 (solo el último día) a 365, y no puede ser mayor que N.</p>`, 'Guardar avisos')}</div>`,
-    armar: d => Object.fromEntries(RITMOS.flatMap(([t]) => [['aviso_' + t, d['aviso_' + t]], ['urgente_' + t, d['urgente_' + t]]])),
+    armar: d => ({ ...Object.fromEntries(RITMOS.flatMap(([t]) => [['aviso_' + t, d['aviso_' + t]], ['urgente_' + t, d['urgente_' + t]]])),
+      avisar_cuotas: !!d.avisar_cuotas }),
     listo: 'Avisos guardados.',
   },
   'op-destinatarios': {

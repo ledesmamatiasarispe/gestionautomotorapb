@@ -342,3 +342,72 @@ def test_migracion_de_una_base_vieja_permite_personales(tmp_path, monkeypatch):
         conn.execute("INSERT INTO polizas (compania_id, numero, cliente_id, vehiculo_id, flota_id, vigencia_desde, "
                      "vigencia_hasta) VALUES (1, '4', 7, 3, 1, '2026-01-01', '2027-01-01')")
     conn.close()
+
+
+def test_polizas_de_celular_hogar_y_consorcio(api):
+    cl = cliente(api, "Gómez Ficticio, Ana")
+    assert "Falta la marca y el modelo del celular" in error(poliza(api, "1", cliente_id=cl["id"], bien="celular"))
+    assert "Falta el domicilio del hogar" in error(poliza(api, "1", cliente_id=cl["id"], bien="hogar"))
+    assert "El bien que cubre: elegir una de celular, hogar, consorcio" in error(poliza(api, "1", cliente_id=cl["id"], bien="bicicleta"))
+    assert "de celular es de un cliente" in error(poliza(api, "1", bien="celular", marca="M", modelo="X"))
+    v = vehiculo(api, "AAA123", cl["id"])
+    assert "no cubre además un vehículo" in error(poliza(api, "1", vehiculo_id=v["id"], bien="hogar", domicilio="Calle 1"))
+    cel = ok(poliza(api, "10", cliente_id=cl["id"], bien="celular", marca="MarcaCel", modelo="Modelo 9",
+                    domicilio="no va"))
+    assert (cel["tipo"], cel["marca"], cel["modelo"], cel["domicilio"]) == ("celular", "MarcaCel", "Modelo 9", "")
+    hogar = ok(poliza(api, "11", cliente_id=cl["id"], bien="hogar", domicilio="Calle Inventada 123", marca="no va"))
+    assert (hogar["tipo"], hogar["domicilio"], hogar["marca"]) == ("hogar", "Calle Inventada 123", "")
+    cons = ok(poliza(api, "12", cliente_id=cl["id"], bien="consorcio", domicilio="Av. Ficticia 456"))
+    assert cons["tipo"] == "consorcio"
+    assert ok(api.get(f"/api/polizas/{cons['id']}"))["vehiculos_cubiertos"] == []
+    assert [p["numero"] for p in ok(api.get("/api/polizas?q=Inventada"))] == ["11"]
+    assert [p["numero"] for p in ok(api.get("/api/polizas?q=marcacel"))] == ["10"]
+    # renovar repite el bien y sus datos
+    nueva = ok(api.post(f"/api/polizas/{hogar['id']}/renovar", json={"numero": "21"}))
+    assert (nueva["tipo"], nueva["domicilio"], nueva["cliente_id"]) == ("hogar", "Calle Inventada 123", cl["id"])
+    assert polizas.que_cubre(cel) == "celular MarcaCel Modelo 9"
+    assert polizas.que_cubre(cons) == "consorcio Av. Ficticia 456"
+    vence = ok(poliza(api, "13", desde=dias(-300), hasta=dias(-2), cliente_id=cl["id"], bien="consorcio", domicilio="Otra 1"))
+    alerta = next(a for a in ok(api.get("/api/alertas")) if a["poliza_id"] == vence["id"])
+    assert "(consorcio Otra 1, Gómez Ficticio, Ana)" in alerta["texto"] and "el consorcio quedó sin seguro" in alerta["texto"]
+
+
+def test_personas_aseguradas_de_una_personal(api):
+    ana = cliente(api, "Gómez Ficticio, Ana", documento="20111222")
+    beto = cliente(api, "Beto Ficticio", documento="30444555")
+    p = ok(poliza(api, "800", cliente_id=ana["id"], cobertura="VIDA"))
+    ruta = f"/api/polizas/{p['id']}/asegurados"
+    assert ok(api.get(f"/api/polizas/{p['id']}"))["asegurados"] == []
+    lista = ok(api.post(ruta, json={"cliente_id": ana["id"]}))   # el mismo cliente
+    lista = ok(api.post(ruta, json={"nombre": "Hija Ficticia", "documento": "45.666.777"}))   # un tercero
+    lista = ok(api.post(ruta, json={"nombre": "Escrito Distinto", "documento": "30444555"}))   # DNI de Beto: queda Beto
+    assert [(a["nombre"], a["documento"], a["cliente_id"]) for a in lista] == [
+        ("Gómez Ficticio, Ana", "20111222", ana["id"]), ("Hija Ficticia", "45666777", None),
+        ("Beto Ficticio", "30444555", beto["id"])]
+    ok(api.post(ruta, json={"nombre": "Sin Documento"}))
+    assert "ya está en la lista" in error(api.post(ruta, json={"cliente_id": ana["id"]}))
+    assert "ya está en la lista" in error(api.post(ruta, json={"nombre": "Otra", "documento": "45666777"}))
+    assert "nombre de la persona" in error(api.post(ruta, json={"nombre": " "}))
+    assert "documento: '12' no es válido (tiene que tener 7 u 8 dígitos)" in error(api.post(ruta, json={"nombre": "X", "documento": "12"}))
+    # quitar: sale de la lista y queda en el historial
+    hija = lista[1]["id"]
+    assert [a["nombre"] for a in ok(api.delete(f"{ruta}/{hija}"))] == ["Gómez Ficticio, Ana", "Beto Ficticio", "Sin Documento"]
+    assert error(api.delete(f"{ruta}/{hija}"), 404)
+    acciones = [h["accion"] for h in ok(api.get(f"/api/polizas/{p['id']}"))["historial"]]
+    assert acciones.count("asegurado_alta") == 4 and acciones.count("asegurado_baja") == 1
+    # Beto no se elimina mientras lo asegure una póliza
+    assert "pólizas que lo aseguran" in error(api.delete(f"/api/clientes/{beto['id']}"))
+    # renovar copia la lista
+    nueva = ok(api.post(f"/api/polizas/{p['id']}/renovar", json={"numero": "801"}))
+    assert [a["nombre"] for a in ok(api.get(f"/api/polizas/{nueva['id']}"))["asegurados"]] == [
+        "Gómez Ficticio, Ana", "Beto Ficticio", "Sin Documento"]
+    # solo en las personales, y no en una anulada
+    v = vehiculo(api, "AAA123", ana["id"])
+    pv = ok(poliza(api, "802", vehiculo_id=v["id"]))
+    assert "Solo una póliza personal" in error(api.post(f"/api/polizas/{pv['id']}/asegurados", json={"nombre": "X"}))
+    ok(api.post(f"/api/polizas/{nueva['id']}/anular", json={"motivo": "prueba"}))
+    assert "anulada" in error(api.post(f"/api/polizas/{nueva['id']}/asegurados", json={"nombre": "X"}))
+    # eliminar una póliza cargada por error se lleva su lista
+    otra = ok(poliza(api, "803", cliente_id=ana["id"]))
+    ok(api.post(f"/api/polizas/{otra['id']}/asegurados", json={"nombre": "X"}))
+    assert api.delete(f"/api/polizas/{otra['id']}").status_code == 200

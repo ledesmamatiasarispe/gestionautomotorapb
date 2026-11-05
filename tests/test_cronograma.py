@@ -19,6 +19,7 @@ def test_proyeccion_no_pasa_de_la_vigencia_ni_de_las_cuotas():
 
 
 def test_cronograma_por_mes_y_por_anio(api):
+    ok(api.patch("/api/opciones", json={"avisar_cuotas": True}))   # apagado de fábrica
     cl = cliente(api)
     v = vehiculo(api, "AAA123", cl["id"])
     p = ok(poliza(api, "1", desde="2026-01-10", hasta="2026-04-10", vehiculo_id=v["id"], cantidad_cuotas=3,

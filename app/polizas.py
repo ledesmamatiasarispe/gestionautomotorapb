@@ -2,7 +2,12 @@
 
 COBERTURA. Una póliza cubre un vehículo (vehiculo_id), una flota (flota_id) o ninguno de los dos: la PERSONAL del
 cliente (vida, hogar, accidentes personales...), donde lo asegurado lo dice la cobertura. Nunca vehículo y flota juntos
-(CHECK en la base). La regla de superposición es de vehículos: un cliente puede tener varias personales a la vez.
+(CHECK en la base). Un BIEN del cliente es una personal con `bien` dicho y sus datos obligatorios (BIENES): un
+celular (marca y modelo), un hogar o un consorcio (domicilio).
+La regla de superposición es de vehículos: un cliente puede tener varias personales y varios bienes a la vez.
+Una personal (sin bien) lleva además la lista de PERSONAS que asegura (poliza_asegurados): otros clientes del
+sistema o terceros, y el mismo cliente solo si también está cubierto. En una personal cliente_id es el TITULAR (quien
+la contrata), no necesariamente un asegurado. Renovarla copia la lista.
 Un vehículo está cubierto por una póliza de flota mientras pertenece a esa flota: el intervalo efectivo es la
 vigencia de la póliza recortada a la permanencia en la flota (flota_vehiculos.desde/hasta). _coberturas() arma esa
 lista para todos los vehículos o para uno, y de ahí salen las tres cosas que preguntan las demás pantallas:
@@ -28,15 +33,20 @@ from datetime import date
 
 from . import adjuntos, opciones
 from .db import transaccion
-from .servicios import (ErrorDeNegocio, NoEncontrado, _actualizar, _borrar, _exigir_activo, _fecha, _fila,
-                        _historial, _hoy, _id, _insertar, _numero, _opcion, _registrar, _texto)
+from .servicios import (ErrorDeNegocio, NoEncontrado, _actualizar, _borrar, _documento, _exigir_activo, _fecha,
+                        _fila, _historial, _hoy, _id, _insertar, _numero, _opcion, _registrar, _texto)
 
 FRECUENCIAS = {"ninguna": 0, "mensual": 1, "bimestral": 2, "trimestral": 3, "cuatrimestral": 4, "semestral": 6,
                "anual": 12}
 ESTADOS = ("vigente", "por_vencer", "a_iniciar", "vencida", "renovada", "anulada")
 CAMPOS = ("compania_id", "numero", "cliente_id", "vehiculo_id", "flota_id", "cobertura", "zona_riesgo",
           "vigencia_desde", "vigencia_hasta", "medio_pago", "cantidad_cuotas", "frecuencia_refacturacion",
-          "primer_vencimiento", "notas")
+          "primer_vencimiento", "notas", "bien", "marca", "modelo", "domicilio")
+# bien -> (nombre, sus datos obligatorios); los datos de los otros bienes se guardan vacíos
+BIENES = {"celular": ("celular", ("marca", "modelo")), "hogar": ("hogar", ("domicilio",)),
+          "consorcio": ("consorcio", ("domicilio",))}
+_CON_ARTICULO = {"marca": "la marca", "modelo": "el modelo", "domicilio": "el domicilio"}
+_DATOS_BIEN = tuple(_CON_ARTICULO)
 MAX_CUOTAS = 120
 _FIN = "9999-12-31"               # "sin fecha de salida" de la flota
 
@@ -63,8 +73,8 @@ def _sumar_meses(iso: str, meses: int) -> str:
 
 
 def tipo(p: dict) -> str:
-    """vehiculo, flota o personal: qué cubre una póliza (de cualquier fila con vehiculo_id y flota_id)."""
-    return "vehiculo" if p["vehiculo_id"] else "flota" if p["flota_id"] else "personal"
+    """vehiculo, flota, un bien (celular, hogar, consorcio) o personal: qué cubre una póliza (una fila de polizas)."""
+    return "vehiculo" if p["vehiculo_id"] else "flota" if p["flota_id"] else p.get("bien") or "personal"
 
 
 def que_cubre(p: dict) -> str:
@@ -73,6 +83,9 @@ def que_cubre(p: dict) -> str:
         return p["dominio"]
     if p["flota_id"]:
         return f"flota '{p['flota']}'"
+    if p.get("bien") in BIENES:
+        nombre, datos = BIENES[p["bien"]]
+        return " ".join([nombre, *(p[k] for k in datos)]).strip()
     return f"personal: {p['cobertura']}" if p["cobertura"] else "personal"
 
 
@@ -219,8 +232,8 @@ def listar(*, q: str = "", estado: str = "", compania_id: int | None = None, cli
     where, params = ["1=1"], []
     if q:
         where.append("(p.numero LIKE ? OR v.dominio LIKE ? OR cl.apellido_nombre LIKE ? OR f.nombre LIKE ? "
-                     "OR p.cobertura LIKE ?)")
-        params += [f"%{q.strip()}%"] * 5
+                     "OR p.cobertura LIKE ? OR p.marca LIKE ? OR p.modelo LIKE ? OR p.domicilio LIKE ?)")
+        params += [f"%{q.strip()}%"] * 8
     if compania_id:
         where.append("p.compania_id = ?")
         params.append(compania_id)
@@ -264,6 +277,7 @@ def ficha(poliza_id: int) -> dict:
                 "pagos": [dict(r) for r in c.execute("SELECT * FROM poliza_pagos WHERE poliza_id=? ORDER BY numero_cuota",
                                                      (poliza_id,))],
                 "adjunto": _adjunto_activo(c, poliza_id),
+                "asegurados": _asegurados(c, poliza_id),
                 "adjuntos_anteriores": adjuntos.anteriores(c, **_ADJ, dueno_id=poliza_id),
                 "historial": _historial(c, "poliza", poliza_id)}
 
@@ -290,6 +304,17 @@ def _validar(c, datos: dict, actual: dict | None = None) -> dict:
     flota_id = _id(datos.get("flota_id"), "la flota", obligatorio=False)
     if vehiculo_id and flota_id:
         raise ErrorDeNegocio("La póliza cubre un vehículo o una flota, no los dos (sin ninguno es una póliza personal).")
+    bien = str(datos.get("bien") or "").strip().lower()
+    if bien:
+        _opcion(bien, list(BIENES), "el bien que cubre")
+    del_bien = {k: _texto(datos.get(k), "", False) for k in _DATOS_BIEN}
+    pide = BIENES[bien][1] if bien else ()
+    if bien and (vehiculo_id or flota_id):
+        raise ErrorDeNegocio(f"La póliza de un {bien} no cubre además un vehículo ni una flota.")
+    faltan = [k for k in pide if not del_bien[k]]
+    if faltan:
+        raise ErrorDeNegocio(f"Falta {' y '.join(_CON_ARTICULO[k] for k in faltan)} del {bien}.")
+    del_bien = {k: v if k in pide else "" for k, v in del_bien.items()}   # solo los datos de ESE bien
     cliente_id = _id(datos.get("cliente_id"), "el asegurado", obligatorio=False)
     if vehiculo_id:
         v = _fila(c, "SELECT * FROM vehiculos WHERE id=?", (vehiculo_id,), "ese vehículo")
@@ -308,7 +333,7 @@ def _validar(c, datos: dict, actual: dict | None = None) -> dict:
         cliente_id = f["cliente_id"]
     if cliente_id is None:   # personal: no hay dueño de quien deducirlo
         raise ErrorDeNegocio("Falta el asegurado." if vehiculo_id or flota_id
-                             else "Falta el asegurado: una póliza personal es de un cliente.")
+                             else f"Falta el titular: una póliza {'de ' + bien if bien else 'personal'} es de un cliente.")
     cl = _fila(c, "SELECT * FROM clientes WHERE id=?", (cliente_id,), "ese cliente")
     if _cambia(actual, "cliente_id", cliente_id):
         _exigir_activo(cl, f"El cliente {cl['apellido_nombre']}")
@@ -326,7 +351,7 @@ def _validar(c, datos: dict, actual: dict | None = None) -> dict:
             "medio_pago": _texto(datos.get("medio_pago"), "", False), "cantidad_cuotas": cuotas,
             "frecuencia_refacturacion": frecuencia,
             "primer_vencimiento": _fecha(datos.get("primer_vencimiento"), "el vencimiento de la primera cuota", False),
-            "notas": _texto(datos.get("notas"), "", False)}
+            "notas": _texto(datos.get("notas"), "", False), "bien": bien, **del_bien}
 
 
 def _exigir_sin_superposicion(c, d: dict, excepto: int | None = None) -> None:
@@ -374,7 +399,7 @@ def _duracion_igual(desde_ant: str, hasta_ant: str, desde: str) -> str:
 
 
 def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
-    """Póliza NUEVA (número nuevo) encadenada a la anterior, que no se toca. Cubre lo mismo (vehículo, flota o personal);
+    """Póliza NUEVA (número nuevo) encadenada a la anterior, que no se toca. Cubre lo mismo (vehículo, flota, bien o personal);
     por defecto empieza cuando termina la anterior, dura lo mismo y repite compañía, cobertura, zona, medio de pago,
     cuotas y frecuencia. El asegurado por defecto es el dueño actual (si se vendió, la renueva el nuevo)."""
     with transaccion() as c:
@@ -387,13 +412,16 @@ def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
         if ant["vehiculo_id"]:
             base["cliente_id"] = None
         base.update({k: v for k, v in datos.items() if k in CAMPOS and v not in (None, "")})
-        base["vehiculo_id"], base["flota_id"] = ant["vehiculo_id"], ant["flota_id"]
+        base["vehiculo_id"], base["flota_id"], base["bien"] = ant["vehiculo_id"], ant["flota_id"], ant["bien"]
         if not datos.get("vigencia_hasta"):
             base["vigencia_hasta"] = _duracion_igual(ant["vigencia_desde"], ant["vigencia_hasta"],
                                                      _fecha(base["vigencia_desde"], "la vigencia desde"))
         d = _validar(c, base)
         _exigir_sin_superposicion(c, d)
         nuevo = _insertar(c, usuario, "polizas", {**d, "renueva_a_id": poliza_id}, "poliza")
+        for a in c.execute("SELECT cliente_id, nombre, documento FROM poliza_asegurados WHERE poliza_id=? ORDER BY id",
+                           (poliza_id,)).fetchall():   # la renovación asegura a las mismas personas
+            _insertar(c, usuario, "poliza_asegurados", {**dict(a), "poliza_id": nuevo}, "poliza", "asegurado_alta", nuevo)
         _registrar(c, usuario, "poliza", poliza_id, "renovada", None, {"renovada_por_id": nuevo, "numero": d["numero"]})
         return _poliza(c, nuevo)
 
@@ -434,8 +462,60 @@ def eliminar(usuario: dict, poliza_id: int) -> None:
         archivos = [r["archivo"] for r in c.execute("SELECT archivo FROM poliza_adjuntos WHERE poliza_id=?", (poliza_id,))]
         for a in c.execute("SELECT id FROM poliza_adjuntos WHERE poliza_id=?", (poliza_id,)).fetchall():
             _borrar(c, usuario, "poliza_adjuntos", a["id"], "poliza", "adjunto_eliminado", poliza_id)
+        for a in c.execute("SELECT id FROM poliza_asegurados WHERE poliza_id=?", (poliza_id,)).fetchall():
+            _borrar(c, usuario, "poliza_asegurados", a["id"], "poliza", "asegurado_baja", poliza_id)
         _borrar(c, usuario, "polizas", poliza_id, "poliza")
     adjuntos.borrar(f"polizas/{poliza_id}", archivos)   # después del commit: si la base falló, los archivos siguen
+
+
+# ── personas aseguradas (solo en una personal) ──────────────────────────────
+
+def _asegurados(c, poliza_id: int) -> list[dict]:
+    """La lista, en el orden en que se cargó. Un cliente del sistema muestra los datos de su ficha (al día)."""
+    return [dict(r) for r in c.execute(
+        "SELECT a.id, a.cliente_id, coalesce(cl.apellido_nombre, a.nombre) AS nombre, "
+        "coalesce(cl.documento, a.documento) AS documento, a.creado_por, a.creado_en "
+        "FROM poliza_asegurados a LEFT JOIN clientes cl ON cl.id = a.cliente_id WHERE a.poliza_id=? ORDER BY a.id",
+        (poliza_id,))]
+
+
+def agregar_asegurado(usuario: dict, poliza_id: int, *, cliente_id=None, nombre=None, documento=None) -> list[dict]:
+    """Un cliente del sistema (cliente_id) o un tercero (nombre, DNI opcional). Un tercero con el DNI de un cliente
+    ya cargado se guarda como ese cliente: la misma persona no queda dos veces con datos distintos."""
+    cliente_id = _id(cliente_id, "la persona", obligatorio=False)
+    with transaccion() as c:
+        p = _editable(c, poliza_id)
+        if tipo(p) != "personal":
+            raise ErrorDeNegocio("Solo una póliza personal lleva la lista de personas aseguradas.")
+        if cliente_id is None:
+            documento = _documento(documento, "el documento", largos=(7, 8))
+            if documento:
+                ya = c.execute("SELECT id FROM clientes WHERE documento=?", (documento,)).fetchone()
+                cliente_id = ya["id"] if ya else None
+        if cliente_id is not None:
+            cl = _fila(c, "SELECT * FROM clientes WHERE id=?", (cliente_id,), "ese cliente")
+            fila, quien = {"cliente_id": cliente_id}, cl["apellido_nombre"]
+            repetida = c.execute("SELECT 1 FROM poliza_asegurados WHERE poliza_id=? AND cliente_id=?",
+                                 (poliza_id, cliente_id)).fetchone()
+        else:
+            fila = {"nombre": _texto(nombre, "el nombre de la persona"), "documento": documento}
+            quien = fila["nombre"]
+            repetida = documento and c.execute("SELECT 1 FROM poliza_asegurados WHERE poliza_id=? AND documento=?",
+                                               (poliza_id, documento)).fetchone()
+        if repetida:
+            raise ErrorDeNegocio(f"{quien} ya está en la lista de personas aseguradas.")
+        _insertar(c, usuario, "poliza_asegurados", {**fila, "poliza_id": poliza_id}, "poliza", "asegurado_alta", poliza_id)
+        return _asegurados(c, poliza_id)
+
+
+def quitar_asegurado(usuario: dict, poliza_id: int, asegurado_id: int) -> list[dict]:
+    """La saca de la lista; el historial de la póliza guarda quién era y quién la quitó."""
+    with transaccion() as c:
+        _editable(c, poliza_id)
+        _fila(c, "SELECT id FROM poliza_asegurados WHERE id=? AND poliza_id=?", (asegurado_id, poliza_id),
+              "esa persona en la póliza")
+        _borrar(c, usuario, "poliza_asegurados", asegurado_id, "poliza", "asegurado_baja", poliza_id)
+        return _asegurados(c, poliza_id)
 
 
 # ── pagos de cuota ──────────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ proyectar_cuotas() es PURA (la prueba tests/test_cronograma.py sin base). evento
 import calendar
 from datetime import date
 
-from . import documentacion, polizas
+from . import documentacion, opciones, polizas
 from .db import transaccion
 from .servicios import _hoy, _numero
 
@@ -57,12 +57,13 @@ def _quien(p: dict) -> str:
 def _eventos(c, desde: str, hasta: str) -> list[dict]:
     """Todos los eventos con fecha en [desde, hasta] (las dos inclusive)."""
     pols = [p for p in polizas._listar(c) if not p["anulada"]]
+    cuotas = opciones._leer(c)["avisar_cuotas"]   # apagado: el cronograma no muestra cuotas (opciones.py)
     ev = []
     for p in pols:
         if desde <= p["vigencia_hasta"] <= hasta:
             ev.append(_evento("vigencia", p["vigencia_hasta"], f"Fin de vigencia: {_quien(p)}", "poliza", p["id"],
                               **_de_poliza(p)))
-        if p["proxima_cuota"] and p["vencimiento_cuota"]:
+        if cuotas and p["proxima_cuota"] and p["vencimiento_cuota"]:
             for n, fecha, estimada in proyectar_cuotas(p["proxima_cuota"], p["cantidad_cuotas"], p["vencimiento_cuota"],
                                                        polizas.FRECUENCIAS[p["frecuencia_refacturacion"]],
                                                        p["vigencia_hasta"], hasta):
@@ -70,7 +71,8 @@ def _eventos(c, desde: str, hasta: str) -> list[dict]:
                     ev.append(_evento("cuota", fecha, f"Cuota {n} de {p['cantidad_cuotas']}{' (estimada)' if estimada else ''}: "
                                       f"{_quien(p)}", "poliza", p["id"], estimada=estimada, numero_cuota=n, **_de_poliza(p)))
     por_id = {p["id"]: p for p in pols}
-    for pago in c.execute("SELECT * FROM poliza_pagos WHERE vencimiento_pagado BETWEEN ? AND ?", (desde, hasta)).fetchall():
+    pagos = c.execute("SELECT * FROM poliza_pagos WHERE vencimiento_pagado BETWEEN ? AND ?", (desde, hasta)).fetchall()
+    for pago in pagos if cuotas else []:
         p = por_id.get(pago["poliza_id"])
         if p:
             ev.append(_evento("cuota", pago["vencimiento_pagado"], f"Cuota {pago['numero_cuota']} de {p['cantidad_cuotas']} "
