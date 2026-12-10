@@ -1170,12 +1170,12 @@ async function fichaPoliza(id) {
               <option value="ultima" ${p.modo_aviso_cuotas === 'ultima' ? 'selected' : ''}>solo la última cuota (para avisarle al cliente)</option>
             </select></label>
           <p class="sutil chico">${p.modo_aviso_cuotas === 'ultima'
-            ? 'Solo un aviso, <b>sin cargar pagos</b>: cuando se acerca la <b>última cuota</b> del plan aparece en Alertas, en el mail y en el Cronograma, para avisarle al cliente que termina.'
+            ? 'Solo un aviso, <b>sin cargar pagos</b>: cuando se acerca la <b>última cuota</b> del plan aparece en Alertas, en el mail y en el Cronograma, porque hay que refacturar y avisarle al cliente.'
             : 'El vencimiento de <b>cada cuota</b> aparece en Alertas, en el mail y en el Cronograma.'}</p>`
           : '<p class="sutil chico">Avisos de cuota <b>apagados</b>: sus vencimientos no aparecen en Alertas, ni en el mail ni en el Cronograma. Se prenden con la campanita.</p>'}</div>`}
         ${soloUltima ? `<p class="numero-mediano">Plan de ${miles(p.cantidad_cuotas)} cuota${p.cantidad_cuotas === 1 ? '' : 's'}</p>
-          ${p.vencimiento_ultima_cuota ? `<p>La última vence el <b>${fecha(p.vencimiento_ultima_cuota)}</b>.</p>`
-            : '<p class="aviso-rojo recuadro">No se puede calcular la última cuota: faltan el <b>vencimiento de la cuota 1</b> o la <b>refacturación</b>. Se cargan con <b>Editar</b>.</p>'}`
+          ${p.vencimiento_ultima_cuota ? `<p>La última vence el <b>${fecha(p.vencimiento_ultima_cuota)}</b>: ahí hay que refacturar.${p.frecuencia_refacturacion === 'ninguna' && p.cantidad_cuotas > 1 ? ' <span class="sutil chico">(cuotas mensuales: no tiene refacturación cargada)</span>' : ''}</p>`
+            : '<p class="aviso-rojo recuadro">No se puede calcular la última cuota: falta el <b>vencimiento de la cuota 1</b>. Se carga con <b>Editar</b>.</p>'}`
         : `<p class="numero-mediano">${esc(p.cuota_texto) || nada}</p>
         ${p.vencimiento_cuota ? `<p>Próximo vencimiento: <b>${fecha(p.vencimiento_cuota)}</b></p>` : ''}`}
         ${soloUltima && !p.pagos.length ? '' : p.pagos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Cuota</th><th>Pagada el</th><th>Vencía</th><th>Próximo venc.</th><th>Notas</th><th>Cargó</th></tr></thead><tbody>

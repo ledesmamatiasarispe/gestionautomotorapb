@@ -258,16 +258,19 @@ def test_modo_solo_la_ultima_cuota(api):
     ok(api.post(f"/api/polizas/{q['id']}/avisar-cuotas", json={"activo": True, "modo": "ultima"}))
     a = ok(api.get("/api/alertas?tipo=cuota"))
     assert [(x["poliza_id"], x["numero_cuota"], x["solo_aviso"]) for x in a] == [(q["id"], 3, True)]
-    assert "Avisarle al cliente" in a[0]["texto"]
+    assert a[0]["texto"].startswith("Hay que refacturar") and "Avisarle al cliente" in a[0]["texto"]
     d = date.fromisoformat(a[0]["fecha"])
     ev = [e for e in ok(api.get(f"/api/cronograma?anio={d.year}&mes={d.month}"))["eventos"] if e["tipo"] == "cuota"]
     assert [(e["poliza_id"], e["fecha"], e["solo_aviso"]) for e in ev if e["poliza_id"] == q["id"]] == [(q["id"], a[0]["fecha"], True)]
     # en "todas", la misma póliza vuelve a avisar la cuota 1 sin pagar (vencida)
     ok(api.post(f"/api/polizas/{q['id']}/avisar-cuotas", json={"modo": "todas"}))
     assert [(x["numero_cuota"], x["nivel"]) for x in ok(api.get("/api/alertas?tipo=cuota"))] == [(1, "vencida")]
-    # sin refacturación y varias cuotas: no se puede calcular, no avisa
-    r = ok(poliza(api, "3", desde=dias(-90), hasta=dias(300), cliente_id=p["cliente_id"], cantidad_cuotas=3, primer_vencimiento=dias(1)))
-    assert r["vencimiento_ultima_cuota"] is None
+    # sin refacturación cargada, las cuotas son mensuales (el ejemplo del usuario: 01/12/26 y 3 cuotas -> 01/02/27)
+    r = ok(poliza(api, "3", desde="2026-11-01", hasta="2027-11-01", cliente_id=p["cliente_id"], cantidad_cuotas=3,
+                  primer_vencimiento="2026-12-01"))
+    assert r["vencimiento_ultima_cuota"] == "2027-02-01"
+    assert ok(poliza(api, "6", desde=dias(-90), hasta=dias(300), cliente_id=p["cliente_id"],
+                     cantidad_cuotas=3))["vencimiento_ultima_cuota"] is None   # sin cuota 1 no se calcula
     assert ok(poliza(api, "4", desde=dias(-90), hasta=dias(300), cliente_id=p["cliente_id"],
                      primer_vencimiento=dias(1)))["vencimiento_ultima_cuota"] == dias(1)   # una sola cuota: es la última
     assert "elegir una de" in error(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"modo": "quincenal"}))

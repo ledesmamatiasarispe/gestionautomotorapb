@@ -654,8 +654,9 @@ sus cuotas aparecen en alertas (y su renglón en el mail) y en el cronograma; ap
 la campanita de la anterior.
   MODO (2026-12-10, usuario): polizas.modo_aviso_cuotas 'todas' (de siempre: cada cuota, se sigue con los pagos) |
   'ultima' = SOLO UN AVISO, SIN PAGOS (usuario: "no pide cargar pago, es solo alerta"): la fecha sale del plan,
-  polizas.vencimiento_ultima_cuota(p) = cuota 1 + refacturación × (cantidad − 1) (una sola cuota: la cuota 1; varias sin
-  refacturación o sin cuota 1: None, no avisa y la ficha pide cargarlos). alertas.alerta_ultima_cuota: aparece N días
+  polizas.vencimiento_ultima_cuota(p) = cuota 1 + refacturación × (cantidad − 1); SIN refacturación cargada las cuotas
+  son MENSUALES (usuario: cuota 1 el 01/12/26 y 3 cuotas -> la última el 01/02/27, "ahí hay que refacturar"); sin
+  cuota 1: None, no avisa y la ficha pide cargarla. La alerta dice "Hay que refacturar: …". alertas.alerta_ultima_cuota: aparece N días
   antes, se va pasado el día (no hay pago que la cierre), solo_aviso=true (sin botón "Cargar pago"); el cronograma
   pone un solo evento. En ese modo la ficha no muestra "Registrar pago" ni "cuota n de N" sino el plan y la fecha de
   la última. polizas.avisa_cada_cuota / avisa_ultima_cuota deciden qué modo corre. Se elige con el

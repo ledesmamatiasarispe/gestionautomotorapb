@@ -64,8 +64,8 @@ def _eventos(c, desde: str, hasta: str) -> list[dict]:
                               **_de_poliza(p)))
         ultima = p["vencimiento_ultima_cuota"]
         if polizas.avisa_ultima_cuota(p) and ultima and desde <= ultima <= hasta:   # solo un aviso, sin pagos
-            ev.append(_evento("cuota", ultima, f"Última cuota ({p['cantidad_cuotas']} de {p['cantidad_cuotas']}), avisarle al "
-                              f"cliente: {_quien(p)}", "poliza", p["id"], numero_cuota=p["cantidad_cuotas"], solo_aviso=True,
+            ev.append(_evento("cuota", ultima, f"Refacturar: última cuota ({p['cantidad_cuotas']} de {p['cantidad_cuotas']}) de "
+                              f"{_quien(p)}", "poliza", p["id"], numero_cuota=p["cantidad_cuotas"], solo_aviso=True,
                               **_de_poliza(p)))
         if polizas.avisa_cada_cuota(p) and p["proxima_cuota"] and p["vencimiento_cuota"]:   # la campanita (opciones.py)
             for n, fecha, estimada in proyectar_cuotas(p["proxima_cuota"], p["cantidad_cuotas"], p["vencimiento_cuota"],

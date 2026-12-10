@@ -446,13 +446,12 @@ def avisa_ultima_cuota(p: dict) -> bool:
 
 def vencimiento_ultima_cuota(p: dict) -> str | None:
     """La fecha de la última cuota según el plan, sin mirar los pagos: vencimiento de la cuota 1 + refacturación ×
-    (cantidad de cuotas − 1). None si falta el vencimiento de la cuota 1, o si hay varias cuotas y no hay refacturación."""
+    (cantidad de cuotas − 1). Sin refacturación cargada, las cuotas son MENSUALES (usuario: cuota 1 el 01/12/26 y 3
+    cuotas -> la última el 01/02/27). None solo si falta el vencimiento de la cuota 1."""
     if not p["primer_vencimiento"]:
         return None
-    if p["cantidad_cuotas"] == 1:
-        return p["primer_vencimiento"]
-    meses = FRECUENCIAS[p["frecuencia_refacturacion"]]
-    return _sumar_meses(p["primer_vencimiento"], meses * (p["cantidad_cuotas"] - 1)) if meses else None
+    meses = FRECUENCIAS[p["frecuencia_refacturacion"]] or 1
+    return _sumar_meses(p["primer_vencimiento"], meses * (p["cantidad_cuotas"] - 1))
 
 
 def avisar_cuotas(usuario: dict, poliza_id: int, *, activo=None, modo=None) -> dict:

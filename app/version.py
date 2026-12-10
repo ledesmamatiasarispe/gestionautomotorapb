@@ -6,7 +6,7 @@ reemplaza (útil para probar con otro repositorio); vacío desactiva la búsqued
 import os
 import sys
 
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 REPO = os.environ.get("AUTO_REPO", "ledesmamatiasarispe/gestionautomotorapb")
 
 # nombre visible (provisorio) y nombre del ejecutable: los usan la pantalla, el actualizador y compilar.py

@@ -107,10 +107,9 @@ def alerta_ultima_cuota(p: dict, hoy: str, aparece: int, urgente: int) -> dict |
     dias = _dias(fecha, hoy)
     if dias > aparece or dias < 0:
         return None
-    que = "refacturación" if p["frecuencia_refacturacion"] != "ninguna" else "cuota"
-    texto = (f"Última {que} (cuota {p['cantidad_cuotas']} de {p['cantidad_cuotas']}) de la póliza {p['numero']} de "
-             f"{p['compania']} ({polizas.que_cubre(p)}, {p['cliente']}): vence el {_dmy(fecha)} ({_cuando(dias)}). "
-             "Avisarle al cliente que termina el plan de pagos.")
+    texto = (f"Hay que refacturar: la última cuota ({p['cantidad_cuotas']} de {p['cantidad_cuotas']}) de la póliza "
+             f"{p['numero']} de {p['compania']} ({polizas.que_cubre(p)}, {p['cliente']}) vence el {_dmy(fecha)} "
+             f"({_cuando(dias)}). Avisarle al cliente.")
     return _alerta("cuota", fecha, dias, _nivel(dias, urgente, False), "poliza", p["id"], texto,
                    poliza_id=p["id"], vehiculo_id=p["vehiculo_id"], flota_id=p["flota_id"], cliente_id=p["cliente_id"],
                    dominio=p["dominio"], cliente=p["cliente"], aviso=aparece, urgente_desde=urgente,
