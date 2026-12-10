@@ -73,7 +73,7 @@ def eliminar(usuario: dict, flota_id: int) -> None:
 
 # ── pertenencia ─────────────────────────────────────────────────────────────
 
-def _entrar_a_flota(c, usuario: dict, flota: dict, vehiculo_id: int, desde: str) -> None:
+def _entrar_a_flota(c, usuario: dict, flota: dict, vehiculo_id: int, desde: str, cobertura: str = "") -> None:
     """Las reglas para sumar un vehículo a una flota, dentro de la transacción de quien llama."""
     _exigir_activo(flota, f"La flota '{flota['nombre']}'", "activa")
     v = _fila(c, "SELECT * FROM vehiculos WHERE id=?", (vehiculo_id,), "ese vehículo")
@@ -92,7 +92,8 @@ def _entrar_a_flota(c, usuario: dict, flota: dict, vehiculo_id: int, desde: str)
     if salida and desde < salida:
         raise ErrorDeNegocio(f"{v['dominio']} estuvo en una flota hasta el {polizas._dmy(salida)}: no puede entrar antes.")
     polizas.exigir_puede_entrar_a_flota(c, vehiculo_id, flota["id"], desde)
-    _insertar(c, usuario, "flota_vehiculos", {"flota_id": flota["id"], "vehiculo_id": vehiculo_id, "desde": desde},
+    _insertar(c, usuario, "flota_vehiculos", {"flota_id": flota["id"], "vehiculo_id": vehiculo_id, "desde": desde,
+                                              "cobertura": _texto(cobertura, "", False)},
               "flota", "vehiculo_agregado", flota["id"])
     _registrar_en_vehiculo(c, usuario, vehiculo_id, "entra_a_flota", flota)
 
@@ -114,12 +115,26 @@ def _sacar_de_flota(c, usuario: dict, vehiculo_id: int, fecha: str) -> dict | No
     return flota
 
 
-def agregar_vehiculo(usuario: dict, flota_id: int, *, vehiculo_id, desde=None) -> dict:
+def agregar_vehiculo(usuario: dict, flota_id: int, *, vehiculo_id, desde=None, cobertura="") -> dict:
     """Vincula un vehículo existente cuyo dueño actual es el cliente de la flota."""
     vehiculo_id = _id(vehiculo_id, "el vehículo")
     desde = _fecha(desde, "la fecha", obligatorio=False) or _hoy()
     with transaccion() as c:
-        _entrar_a_flota(c, usuario, _flota(c, flota_id), vehiculo_id, desde)
+        _entrar_a_flota(c, usuario, _flota(c, flota_id), vehiculo_id, desde, cobertura)
+        return _ficha(c, flota_id)
+
+
+def cambiar_cobertura(usuario: dict, flota_id: int, vehiculo_id: int, *, cobertura="") -> dict:
+    """La cobertura propia de un vehículo DENTRO de la flota (riesgo total, terceros completo…): cada unidad puede tener
+    la suya. Vacía = la de la póliza de la flota. Se guarda en su pertenencia actual y queda en el historial de la flota."""
+    cobertura = _texto(cobertura, "", False)
+    with transaccion() as c:
+        f = _flota(c, flota_id)
+        fv = c.execute("SELECT id FROM flota_vehiculos WHERE vehiculo_id=? AND flota_id=? AND hasta IS NULL",
+                       (vehiculo_id, flota_id)).fetchone()
+        if not fv:
+            raise ErrorDeNegocio(f"Ese vehículo no está en la flota '{f['nombre']}'.")
+        _actualizar(c, usuario, "flota_vehiculos", fv["id"], {"cobertura": cobertura}, "flota", "cobertura_vehiculo", flota_id)
         return _ficha(c, flota_id)
 
 
@@ -139,14 +154,15 @@ def _ficha(c, flota_id: int) -> dict:
     f = _flota(c, flota_id)
     hoy = _hoy()
     miembros = [dict(r) | {"pertenece": r["hasta"] is None} for r in c.execute(
-        "SELECT fv.id, fv.vehiculo_id, v.dominio, v.marca, v.modelo, v.tipo, v.anio, fv.desde, fv.hasta "
+        "SELECT fv.id, fv.vehiculo_id, v.dominio, v.marca, v.modelo, v.tipo, v.anio, fv.desde, fv.hasta, fv.cobertura "
         "FROM flota_vehiculos fv JOIN vehiculos v ON v.id = fv.vehiculo_id WHERE fv.flota_id=? "
         "ORDER BY (fv.hasta IS NULL) DESC, v.dominio, fv.desde", (flota_id,))]
     pols = polizas._listar(c, "p.flota_id = ?", (flota_id,))
     vigente = next((p for p in pols if not p["anulada"] and p["vigencia_desde"] <= hoy < p["vigencia_hasta"]), None)
     return {**f, "vehiculos": miembros, "polizas": pols,
             "asegurada_por": {"poliza_id": vigente["id"], "numero": vigente["numero"], "compania_id": vigente["compania_id"],
-                              "compania": vigente["compania"], "hasta": vigente["vigencia_hasta"]} if vigente else None,
+                              "compania": vigente["compania"], "hasta": vigente["vigencia_hasta"],
+                              "cobertura": vigente["cobertura"]} if vigente else None,
             "historial": _historial(c, "flota", flota_id)}
 
 

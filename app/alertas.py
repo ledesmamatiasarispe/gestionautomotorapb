@@ -157,7 +157,7 @@ def _calcular(c, hoy: str, extra: int = 0) -> list[dict]:
     alertas = []
     for p in pols:
         alertas.append(alerta_vigencia(p, hoy, *ritmo["vigencia"], sucedida=_sucedida(p, coberturas, pols)))
-        if op["avisar_cuotas"]:   # apagado por defecto (opciones.py)
+        if p["avisar_cuotas"]:   # la campanita de cada póliza, apagada por defecto (opciones.py)
             alertas.append(alerta_cuota(p, hoy, *ritmo["cuota"]))
     for d in documentacion._listar(c, "d.activo = 1 AND coalesce(v.activo, cl.activo) = 1 AND NOT EXISTS "
                                       "(SELECT 1 FROM documentos r WHERE r.renueva_a_id = d.id)", hoy=hoy):

@@ -178,11 +178,11 @@ def test_una_sola_alerta_al_vencer_el_seguro(api):
 
 
 def test_cuota_desde_la_alerta_y_documentacion(api):
-    ok(api.patch("/api/opciones", json={"avisar_cuotas": True}))   # apagado de fábrica
     cl = cliente(api)
     v = vehiculo(api, "AAA123", cl["id"])
     p = ok(poliza(api, "1", desde=dias(-20), hasta=dias(340), vehiculo_id=v["id"], cantidad_cuotas=3,
                   frecuencia_refacturacion="mensual", primer_vencimiento=dias(3)))
+    ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": True}))   # la campanita, apagada de fábrica
     a = ok(api.get("/api/alertas?tipo=cuota"))
     assert [(x["poliza_id"], x["numero_cuota"], x["nivel"]) for x in a] == [(p["id"], 1, "urgente")]
     ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": dias(0)}))   # la próxima, en un mes
@@ -209,12 +209,15 @@ def test_filtros(api):
     assert api.get("/api/alertas", headers={"Authorization": ""}).status_code == 401
 
 
-def test_cuotas_apagadas_de_fabrica_y_se_prenden_desde_opciones(api):
-    """Sin la opción: ni alerta ni cronograma de cuotas (la vigencia sí). Prendida, aparecen las dos."""
+def test_cuotas_apagadas_de_fabrica_y_se_prenden_con_la_campanita_de_cada_poliza(api):
+    """Campanita apagada: ni alerta ni cronograma de cuotas (la vigencia sí). Prendida, aparecen las dos, solo de ESA
+    póliza. Ya no es una opción global."""
     v = vehiculo(api, "AAA123", cliente(api)["id"])
     p = ok(poliza(api, "1", desde=dias(-20), hasta=dias(10), vehiculo_id=v["id"], cantidad_cuotas=3,
                   primer_vencimiento=dias(2)))
-    assert ok(api.get("/api/opciones"))["avisar_cuotas"] is False
+    otra = ok(poliza(api, "2", desde=dias(-20), hasta=dias(10), cliente_id=p["cliente_id"], cantidad_cuotas=3,
+                     primer_vencimiento=dias(2)))   # personal, con la campanita apagada
+    assert p["avisar_cuotas"] == 0 and "avisar_cuotas" not in ok(api.get("/api/opciones"))
     d = date.fromisoformat(dias(2))
 
     def ver():
@@ -224,8 +227,16 @@ def test_cuotas_apagadas_de_fabrica_y_se_prenden_desde_opciones(api):
         return alertas, eventos
 
     assert ver() == ({"vigencia"}, set())
-    ok(api.patch("/api/opciones", json={"avisar_cuotas": True}))
+    assert ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": True}))["avisar_cuotas"] == 1
     assert ver() == ({"vigencia", "cuota"}, {"cuota"})
-    assert "no es sí ni no" in error(api.patch("/api/opciones", json={"avisar_cuotas": "quizás"}))
-    ok(api.patch("/api/opciones", json={"avisar_cuotas": "no"}))
+    assert not [a for a in ok(api.get("/api/alertas?tipo=cuota")) if a["poliza_id"] == otra["id"]]
+    assert "prenden" in error(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": "quizás"}))
+    ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": False}))
     assert ver() == ({"vigencia"}, set())
+    assert [h["accion"] for h in ok(api.get(f"/api/polizas/{p['id']}"))["historial"]][:2] == ["avisos_cuotas_off", "avisos_cuotas_on"]
+    # la renovación copia la campanita de la anterior
+    ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": True}))
+    assert ok(api.post(f"/api/polizas/{p['id']}/renovar", json={"numero": "3"}))["avisar_cuotas"] == 1
+    # una anulada no se toca
+    ok(api.post(f"/api/polizas/{otra['id']}/anular", json={"motivo": "prueba"}))
+    assert "anulada" in error(api.post(f"/api/polizas/{otra['id']}/avisar-cuotas", json={"activo": True}))

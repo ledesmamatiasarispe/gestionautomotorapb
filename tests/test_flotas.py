@@ -1,5 +1,5 @@
 """Flotas: de un solo cliente, un vehículo en una sola flota a la vez, alta desde la flota y vínculo de existentes."""
-from tests.ayudas import cliente, error, flota, ok, usuario_comun, vehiculo
+from tests.ayudas import cliente, dias, error, flota, ok, poliza, usuario_comun, vehiculo
 from tests.test_api import api  # noqa: F401
 
 
@@ -59,3 +59,30 @@ def test_baja_y_eliminar_flota(api):
     assert "está de baja" in error(api.post(f"/api/flotas/{usada['id']}/vehiculos", json={"vehiculo_id": otro["id"]}))
     e = ok(api.put(f"/api/flotas/{usada['id']}", json={"nombre": "Renombrada", "notas": "x"}, headers=h))
     assert e["nombre"] == "Renombrada"
+
+
+def test_cobertura_propia_de_cada_vehiculo_en_la_flota(api):
+    """Cada vehículo de la flota puede tener su cobertura (riesgo total, terceros…); vacía = la de la póliza de la flota.
+    Se ve en la ficha de la flota, en "asegurado por" del vehículo y en los vehículos cubiertos de la póliza."""
+    cl = cliente(api)
+    fl = flota(api, cl["id"])
+    a = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "AAA111", "cobertura": "RIESGO TOTAL"}))
+    b = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "BBB222"}))
+    p = ok(poliza(api, "1", desde=dias(-10), hasta=dias(300), flota_id=fl["id"], cobertura="TERCEROS COMPLETO"))
+    f = ok(api.get(f"/api/flotas/{fl['id']}"))
+    assert {v["dominio"]: v["cobertura"] for v in f["vehiculos"]} == {"AAA111": "RIESGO TOTAL", "BBB222": ""}
+    assert f["asegurada_por"]["cobertura"] == "TERCEROS COMPLETO"
+    assert ok(api.get(f"/api/vehiculos/{a['id']}"))["asegurado_por"]["cobertura"] == "RIESGO TOTAL"
+    assert ok(api.get(f"/api/vehiculos/{b['id']}"))["asegurado_por"]["cobertura"] == "TERCEROS COMPLETO"
+    ok(api.put(f"/api/flotas/{fl['id']}/vehiculos/{b['id']}/cobertura", json={"cobertura": "Todo riesgo con franquicia"}))
+    cubiertos = {v["dominio"]: v["cobertura"] for v in ok(api.get(f"/api/polizas/{p['id']}"))["vehiculos_cubiertos"]}
+    assert cubiertos == {"AAA111": "RIESGO TOTAL", "BBB222": "Todo riesgo con franquicia"}
+    assert ok(api.get(f"/api/flotas/{fl['id']}"))["historial"][0]["accion"] == "cobertura_vehiculo"
+    # vaciarla vuelve a la de la póliza; un vehículo que no está en la flota no se toca
+    ok(api.put(f"/api/flotas/{fl['id']}/vehiculos/{a['id']}/cobertura", json={"cobertura": ""}))
+    assert ok(api.get(f"/api/vehiculos/{a['id']}"))["asegurado_por"]["cobertura"] == "TERCEROS COMPLETO"
+    otro = vehiculo(api, "CCC333", cl["id"])
+    assert "no está en la flota" in error(api.put(f"/api/flotas/{fl['id']}/vehiculos/{otro['id']}/cobertura", json={"cobertura": "X"}))
+    # vincular uno existente con su cobertura
+    ok(api.post(f"/api/flotas/{fl['id']}/vehiculos", json={"vehiculo_id": otro["id"], "cobertura": "TERCEROS"}))
+    assert ok(api.get(f"/api/vehiculos/{otro['id']}"))["asegurado_por"]["cobertura"] == "TERCEROS"

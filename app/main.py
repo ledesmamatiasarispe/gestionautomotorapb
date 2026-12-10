@@ -342,13 +342,18 @@ def eliminar_flota(flota_id: int, u: dict = Admin):
 
 @app.post("/api/flotas/{flota_id}/vehiculos")
 def vincular_a_flota(flota_id: int, body: dict = Body(...), u: dict = Usuario):
-    return flotas.agregar_vehiculo(u, flota_id, **_campos(body, ("vehiculo_id", "desde")))
+    return flotas.agregar_vehiculo(u, flota_id, **_campos(body, ("vehiculo_id", "desde", "cobertura")))
 
 
 @app.post("/api/flotas/{flota_id}/vehiculos/nuevo")
 def alta_vehiculo_en_flota(flota_id: int, body: dict = Body(...), u: dict = Usuario):
     """El alta de vehiculos.crear con la flota: devuelve la ficha del vehículo nuevo."""
-    return vehiculos.crear(u, **{**_campos(body, vehiculos.CAMPOS + ("desde",)), "flota_id": flota_id})
+    return vehiculos.crear(u, **{**_campos(body, vehiculos.CAMPOS + ("desde", "cobertura")), "flota_id": flota_id})
+
+
+@app.put("/api/flotas/{flota_id}/vehiculos/{vehiculo_id}/cobertura")
+def cobertura_en_flota(flota_id: int, vehiculo_id: int, body: dict = Body(...), u: dict = Usuario):
+    return flotas.cambiar_cobertura(u, flota_id, vehiculo_id, cobertura=body.get("cobertura"))
 
 
 @app.post("/api/flotas/{flota_id}/vehiculos/{vehiculo_id}/quitar")
@@ -382,6 +387,11 @@ def actualizar_poliza(poliza_id: int, body: dict = Body(...), u: dict = Usuario)
 @app.post("/api/polizas/{poliza_id}/renovar")
 def renovar_poliza(poliza_id: int, body: dict = Body(default={}), u: dict = Usuario):
     return polizas.renovar(u, poliza_id, **_campos(body, polizas.CAMPOS))
+
+
+@app.post("/api/polizas/{poliza_id}/avisar-cuotas")
+def avisar_cuotas_poliza(poliza_id: int, body: dict = Body(...), u: dict = Usuario):
+    return polizas.avisar_cuotas(u, poliza_id, activo=body.get("activo"))
 
 
 @app.post("/api/polizas/{poliza_id}/anular")

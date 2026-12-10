@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS vehiculos (
     tipo    TEXT    NOT NULL DEFAULT '',
     anio    INTEGER,
     uso     TEXT    NOT NULL DEFAULT '',
+    notas   TEXT    NOT NULL DEFAULT '',
     activo  INTEGER NOT NULL DEFAULT 1,
     {_AUD}
 );
@@ -153,6 +154,7 @@ CREATE TABLE IF NOT EXISTS flota_vehiculos (
     vehiculo_id INTEGER NOT NULL REFERENCES vehiculos(id),
     desde       TEXT    NOT NULL,
     hasta       TEXT,
+    cobertura   TEXT    NOT NULL DEFAULT '',   -- la de ESTE vehículo en la flota ('' = la de la póliza de la flota)
     {_AUD},
     CHECK (hasta IS NULL OR hasta >= desde)
 );
@@ -186,6 +188,7 @@ CREATE TABLE IF NOT EXISTS polizas (
     marca                    TEXT    NOT NULL DEFAULT '',   -- del celular
     modelo                   TEXT    NOT NULL DEFAULT '',
     domicilio                TEXT    NOT NULL DEFAULT '',   -- del hogar o del consorcio
+    avisar_cuotas            INTEGER NOT NULL DEFAULT 0 CHECK (avisar_cuotas IN (0, 1)),   -- campanita de la ficha
     {_AUD},
     UNIQUE (compania_id, numero),
     CHECK (vehiculo_id IS NULL OR flota_id IS NULL),
@@ -399,7 +402,10 @@ def _agregar_columnas(c: sqlite3.Connection) -> None:
                                  ("polizas", "bien", "TEXT NOT NULL DEFAULT '' CHECK (bien IN ('', 'celular', 'hogar', 'consorcio'))"),
                                  ("polizas", "marca", "TEXT NOT NULL DEFAULT ''"),
                                  ("polizas", "modelo", "TEXT NOT NULL DEFAULT ''"),
-                                 ("polizas", "domicilio", "TEXT NOT NULL DEFAULT ''")):
+                                 ("polizas", "domicilio", "TEXT NOT NULL DEFAULT ''"),
+                                 ("vehiculos", "notas", "TEXT NOT NULL DEFAULT ''"),
+                                 ("polizas", "avisar_cuotas", "INTEGER NOT NULL DEFAULT 0 CHECK (avisar_cuotas IN (0, 1))"),
+                                 ("flota_vehiculos", "cobertura", "TEXT NOT NULL DEFAULT ''")):
         if columna not in {r[1] for r in c.execute(f"PRAGMA table_info({tabla})")}:
             c.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")
 

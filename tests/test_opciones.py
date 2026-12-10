@@ -182,3 +182,23 @@ def test_por_vencer_de_polizas_usa_el_mismo_ritmo(api):
     assert p["estado"] == "vigente"   # 16 > 15 (aparece, de fábrica)
     assert ok(api.patch("/api/opciones", json={"aviso_vigencia": 16}))
     assert ok(api.get(f"/api/polizas/{p['id']}"))["estado"] == "por_vencer"
+
+
+def test_migracion_de_avisar_cuotas_global_a_cada_poliza(api):
+    """Hasta la 0.1.4 avisar_cuotas era UNA opción para todas. Prendida: al arrancar se prende la campanita de cada
+    póliza no anulada y la clave vieja se borra (una sola vez). Apagada: solo se borra la clave."""
+    from tests.ayudas import cliente, poliza
+    cl = cliente(api)
+    p1 = ok(poliza(api, "1", cliente_id=cl["id"]))
+    p2 = ok(poliza(api, "2", cliente_id=cl["id"]))
+    ok(api.post(f"/api/polizas/{p2['id']}/anular", json={"motivo": "prueba"}))
+    escribir_config(avisar_cuotas=True)
+    db.inicializar()
+    assert config_cruda("avisar_cuotas") is None
+    assert ok(api.get(f"/api/polizas/{p1['id']}"))["avisar_cuotas"] == 1
+    assert ok(api.get(f"/api/polizas/{p2['id']}"))["avisar_cuotas"] == 0
+    assert [x["accion"] for x in ok(api.get("/api/historial/opciones/1"))] == ["migracion"]
+    ok(api.post(f"/api/polizas/{p1['id']}/avisar-cuotas", json={"activo": False}))
+    escribir_config(avisar_cuotas=False)
+    db.inicializar()
+    assert config_cruda("avisar_cuotas") is None and ok(api.get(f"/api/polizas/{p1['id']}"))["avisar_cuotas"] == 0

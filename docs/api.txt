@@ -72,7 +72,7 @@ Cliente = {id, apellido_nombre, documento, mail, telefono, domicilio, notas, act
 Vehículos
 ---------
 Campos: dominio (obligatorio; se normaliza a mayúsculas sin espacios/guiones/puntos; formatos AAA123, AA123BB,
-123ABC, A123BCD), marca, modelo, tipo, anio (1900-2100, opcional), uso. tipo y uso son texto libre (el Excel usa
+123ABC, A123BCD), marca, modelo, tipo, anio (1900-2100, opcional), uso, notas (texto libre, con renglones). tipo y uso son texto libre (el Excel usa
 AUTOMOTOR/MOTOCICLETA/TRACTOR DE CARRETA y PARTICULAR/COMERCIAL).
 GET    /api/vehiculos?q=&incluir_baja=false&sin_seguro=false&cliente_id=   [U] -> [VehículoLista]
          q busca en dominio (normalizado), marca, modelo y dueño. sin_seguro=true: solo activos sin cobertura hoy.
@@ -84,7 +84,7 @@ POST   /api/vehiculos/{id}/baja | /alta      [U] -> ficha
 DELETE /api/vehiculos/{id}                   [A] -> {ok: true}   (400 si tiene pólizas, flotas, fotos, documentación o ventas)
 POST   /api/vehiculos/{id}/venta   {cliente_id (comprador), fecha (hoy si no viene)}   [U] -> ficha
          Cierra el titular actual, abre el del comprador y lo saca de su flota, en una transacción.
-VehículoLista = {id, dominio, marca, modelo, tipo, anio, uso, activo, auditoría, cliente_id, cliente (nombre del
+VehículoLista = {id, dominio, marca, modelo, tipo, anio, uso, notas, activo, auditoría, cliente_id, cliente (nombre del
                  dueño actual), titular_desde, flota_id, flota (nombre; null si no está en ninguna),
                  asegurado_por: AseguradoPor|null, sin_seguro_vigente: bool}
 Ficha = VehículoLista +
@@ -121,11 +121,15 @@ POST   /api/flotas        {nombre, cliente_id, notas}   [U] -> flota   (nombre �
 PUT    /api/flotas/{id}   {nombre, notas}               [U] -> flota   (el cliente no se cambia)
 POST   /api/flotas/{id}/baja | /alta                    [U] -> flota
 DELETE /api/flotas/{id}                                 [A] -> {ok: true}   (400 si tuvo vehículos o pólizas)
-POST   /api/flotas/{id}/vehiculos         {vehiculo_id, desde (hoy si no viene)}   [U] -> ficha de la flota
+POST   /api/flotas/{id}/vehiculos         {vehiculo_id, desde (hoy si no viene), cobertura}   [U] -> ficha de la flota
          Vincula uno existente: su dueño actual tiene que ser el cliente de la flota, no estar en otra flota y no
          quedar cubierto dos veces si la flota está asegurada.
-POST   /api/flotas/{id}/vehiculos/nuevo   {campos del vehículo, desde}   [U] -> ficha del VEHÍCULO nuevo
+POST   /api/flotas/{id}/vehiculos/nuevo   {campos del vehículo, desde, cobertura}   [U] -> ficha del VEHÍCULO nuevo
          (= POST /api/vehiculos con flota_id; el dueño es el cliente de la flota)
+PUT    /api/flotas/{id}/vehiculos/{vehiculo_id}/cobertura   {cobertura}   [U] -> ficha de la flota
+         La cobertura propia del vehículo en la flota (riesgo total…); vacía = la de la póliza de la flota. 400 si el
+         vehículo no está hoy en la flota. Los vehiculos de la ficha traen cobertura; "asegurado por" y
+         vehiculos_cubiertos de la póliza traen la efectiva (la propia o la de la póliza).
 POST   /api/flotas/{id}/vehiculos/{vehiculo_id}/quitar   {fecha (hoy si no viene)}   [U] -> ficha de la flota
 Flota = {id, nombre, cliente_id, notas, activa, auditoría, cliente}
 
@@ -153,6 +157,9 @@ PUT    /api/polizas/{id}       {campos}      [U] -> Póliza   (400 si está anul
 POST   /api/polizas/{id}/renovar   {numero (obligatorio) y lo que cambie}   [U] -> Póliza NUEVA
          Cubre lo mismo; por defecto desde = hasta anterior, mismo plazo, misma compañía/cobertura/zona/medio/cuotas/
          frecuencia; asegurado = dueño actual. 400 si la anterior está anulada o ya fue renovada.
+POST   /api/polizas/{id}/avisar-cuotas  {activo: true|false}  [U] -> Póliza   la campanita: avisos de vencimiento de
+                                    cuota de ESTA póliza (alertas, mail y cronograma). Apagada al crear; la renovación
+                                    la copia. 400 en una anulada.
 POST   /api/polizas/{id}/anular    {motivo (obligatorio)}   [U] -> Póliza
 POST   /api/polizas/{id}/desanular                          [A] -> Póliza   (revalida la superposición)
 DELETE /api/polizas/{id}                                    [A] -> {ok: true}   (400 si tiene pagos o renovación)
@@ -304,8 +311,8 @@ Claves (defecto):
   (400 "...no puede ser mayor que el segundo" si no se cumple). Aceptan número o texto ("15").
   aviso_vigencia 15, urgente_vigencia 3            aviso_vigencia define también el estado "por_vencer" de las pólizas.
   aviso_cuota 7, urgente_cuota 3                   cuota / refacturación.
-  avisar_cuotas false                              prendida: alertas (y mail) y cronograma de cuotas;
-                                                   apagada (de fábrica): ninguna de las dos.
+  (avisar_cuotas YA NO ES UNA OPCIÓN: es de cada póliza, POST /api/polizas/{id}/avisar-cuotas. Una base vieja con
+  la opción prendida la pasa a todas sus pólizas no anuladas al arrancar.)
   aviso_documentacion 30, urgente_documentacion 3  aviso_documentacion define también el "por_vencer" de los documentos.
   (avisos_vigencia, la lista escalonada [30, 15, 7] de antes, YA NO EXISTE: se ignora si se manda. Las bases viejas
   se migran solas al arrancar: aviso_vigencia = el mayor de la lista guardada.)
@@ -318,7 +325,7 @@ Claves (defecto):
                                 base). Mandar la misma que ya estaba no cuenta como cambio.
   resumen_dia "lunes" (lunes..domingo; acepta acentos y mayúsculas, se guarda "miercoles"/"sabado" sin acento),
   resumen_hora "08:00" (HH:MM; acepta "8" o "8.30").
-Opciones = {aviso_vigencia, urgente_vigencia, avisar_cuotas, aviso_cuota, urgente_cuota, aviso_documentacion, urgente_documentacion,
+Opciones = {aviso_vigencia, urgente_vigencia, aviso_cuota, urgente_cuota, aviso_documentacion, urgente_documentacion,
             mail_destinatarios, smtp_servidor, smtp_puerto, smtp_usuario, smtp_remitente, smtp_seguridad, resumen_dia,
             resumen_hora,
             smtp_password_cargada: bool,

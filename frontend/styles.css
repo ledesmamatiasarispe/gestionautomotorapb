@@ -55,6 +55,7 @@ button:hover { border-color: var(--azul); }
 button.primario { background: var(--azul); border-color: var(--azul); color: #fff; font-weight: 600; }
 button.peligro { color: var(--rojo); border-color: #e8b4ae; }
 button.chico { padding: .2rem .55rem; font-size: .85rem; }
+button.campana.prendida { background: #fff4d6; border-color: #e0a800; color: #6b4e00; font-weight: 600; }
 button:disabled { opacity: .5; cursor: default; }
 .botones { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 label { display: flex; flex-direction: column; gap: .2rem; font-size: .88rem; color: var(--sutil); }
@@ -109,6 +110,8 @@ h4 { margin: .9rem 0 .4rem; font-size: .9rem; color: var(--sutil); }
 .datos { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .6rem 1.2rem; margin: 0 0 .5rem; }
 .datos dt { font-size: .75rem; text-transform: uppercase; letter-spacing: .03em; color: var(--sutil); }
 .datos dd { margin: 0; overflow-wrap: anywhere; }
+.notas { white-space: pre-line; min-width: 12rem; max-width: 28rem; }  /* respeta los renglones de las notas */
+.nota-grande { max-width: none; margin: .2rem 0 0; font-size: 1.05rem; }
 .numero-mediano { font-size: 1.4rem; font-weight: 700; margin: .2rem 0; }
 .aviso-rojo { background: var(--rojo-claro); border-color: #e8b4ae; color: var(--rojo); }
 .item.actual { background: var(--azul-claro); border-radius: 6px; padding-left: .5rem; padding-right: .5rem; }

@@ -6,9 +6,10 @@ un aviso a través de _leer(c), que completa con los valores por defecto lo que 
 un administrador (main.py), y cada cambio queda en el historial (entidad "opciones", id 1) con la contraseña
 enmascarada.
 
-CUOTAS (decisión del usuario, 2026-11-04): avisar_cuotas prende o apaga JUNTAS las alertas de vencimiento de cuota
-(y por lo tanto su renglón en el mail) y sus eventos en el cronograma. Apagado por defecto. Apagado no toca las
-cuotas en sí: la ficha de la póliza las sigue mostrando y ahí se registran los pagos.
+CUOTAS (decisión del usuario, 2026-12-10; reemplaza la opción global avisar_cuotas del 2026-11-04): los avisos de
+vencimiento de cuota se prenden o apagan POR PÓLIZA (polizas.avisar_cuotas, la campanita de la tarjeta Cuotas de la
+ficha). Prendido en una póliza: sus cuotas aparecen en alertas, en el mail y en el cronograma. Apagado por defecto.
+Ya no es una opción de acá: migrar() pasa la vieja opción global a cada póliza.
 
 RITMO DE LAS ALERTAS (decisión del usuario, 2026-11-04; reemplaza la lista escalonada 30/15/7 de vigencia): cada
 tipo tiene "aparece N días antes" (aviso_<tipo>) y "se pone roja / urgente cuando faltan M días o menos"
@@ -39,7 +40,6 @@ MAX_DIAS_AVISO = 365
 DEFECTOS = {
     "aviso_vigencia": 15,               # la alerta de fin de vigencia aparece 15 días antes (usuario)
     "urgente_vigencia": 3,              # ...y se pone roja cuando faltan 3 o menos (usuario)
-    "avisar_cuotas": False,             # alertas y cronograma de cuotas: apagado por defecto (usuario)
     "aviso_cuota": 7,                   # cuota / refacturación (el N de siempre)
     "urgente_cuota": 3,                 # (decidido acá, igual que vigencia)
     "aviso_documentacion": 30,          # documentación (el N de siempre)
@@ -163,7 +163,6 @@ _VALIDAR = {
     "smtp_seguridad": lambda v: _opcion(str(v or "").strip().lower(), list(SEGURIDADES), "la seguridad SMTP"),
     "resumen_dia": lambda v: _opcion(_sin_acentos(str(v or "").strip().lower()), list(DIAS_SEMANA), "el día del resumen"),
     "resumen_hora": _hora,
-    "avisar_cuotas": lambda v: _si_no(v, "Avisar los vencimientos de cuota"),
 }
 for _tipo, (_aviso, _urgente) in RITMOS.items():
     _VALIDAR[_aviso] = lambda v, t=_tipo: _dias(v, f"los días antes en que aparece la alerta de {_NOMBRES[t]}")
@@ -222,9 +221,19 @@ def migrar(c) -> None:
     """Idempotente (la llama db.inicializar en cada arranque; si no hay nada viejo, no hace nada).
     - avisos_vigencia (lista escalonada, p. ej. [30, 15, 7]) -> aviso_vigencia = el mayor, salvo que aviso_vigencia
       ya esté guardado; la clave vieja se borra. Si el nuevo N queda por debajo del urgente, el urgente baja a N.
-    - smtp_password en texto plano -> cifrada."""
+    - smtp_password en texto plano -> cifrada.
+    - avisar_cuotas global (hasta la 0.1.4) -> prendida: se prende en cada póliza no anulada; la clave vieja se borra."""
     guardado = {r["clave"]: r["valor"] for r in c.execute(
-        "SELECT clave, valor FROM config WHERE clave IN ('avisos_vigencia', 'aviso_vigencia', 'smtp_password')")}
+        "SELECT clave, valor FROM config WHERE clave IN ('avisos_vigencia', 'aviso_vigencia', 'smtp_password', 'avisar_cuotas')")}
+    if "avisar_cuotas" in guardado:
+        try:
+            prendida = json.loads(guardado["avisar_cuotas"]) is True
+        except ValueError:
+            prendida = False
+        prendidas = c.execute("UPDATE polizas SET avisar_cuotas = 1 WHERE anulada = 0").rowcount if prendida else 0
+        c.execute("DELETE FROM config WHERE clave='avisar_cuotas'")
+        _registrar(c, SISTEMA, "opciones", 1, "migracion", {"avisar_cuotas": prendida},
+                   {"avisar_cuotas": f"por póliza (prendida en {prendidas})"})
     if "avisos_vigencia" in guardado:
         try:
             viejos = [int(d) for d in json.loads(guardado["avisos_vigencia"]) if 1 <= int(d) <= MAX_DIAS_AVISO]

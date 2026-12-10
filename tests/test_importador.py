@@ -143,10 +143,11 @@ def test_aplicar_importa_con_las_reglas_de_la_app(excel, tmp_path, en_base):
     assert sv.historial("poliza", pols["11222333"]["id"])[0]["usuario"] == "Importación"
 
 
-def test_cuotas_a_mitad_de_plan(excel, tmp_path, en_base):
+def test_cuotas_a_mitad_de_plan(excel, tmp_path, en_base, monkeypatch):
     base = tmp_path / "base.db"
     imp.importar(excel, base, aplicar=True, hoy=HOY)
     en_base(base)
+    monkeypatch.setattr(polizas, "_hoy", lambda: HOY)   # el estado ("a_iniciar") se mira el mismo día de la importación
     pols = {p["numero"]: p for p in polizas.listar(incluir_anuladas=True)}
     # La Segunda, 3 cuotas mensuales desde el 21/09: pagas la de septiembre y octubre, queda la de noviembre
     p = polizas.ficha(pols["11222333"]["id"])

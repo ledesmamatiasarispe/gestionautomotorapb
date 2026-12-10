@@ -454,7 +454,7 @@ const POSICIONES = [['frente', 'Frente'], ['lateral_izq', 'Lateral izquierdo'], 
 const SUGERENCIAS = {
   tipo: ['AUTOMOTOR', 'MOTOCICLETA', 'TRACTOR DE CARRETA', 'CAMIONETA', 'CAMIÓN', 'ACOPLADO'],
   uso: ['PARTICULAR', 'COMERCIAL'],
-  cobertura: ['TERCEROS', 'RC', 'TERCEROS COMPLETO', 'TODO RIESGO'],
+  cobertura: ['TERCEROS', 'RC', 'TERCEROS COMPLETO', 'TODO RIESGO', 'RIESGO TOTAL'],
   medio_pago: ['CUPONERA', 'CBU', 'TARJETA DE CREDITO VISA', 'TARJETA DE CREDITO MASTERCARD'],
 };
 const ACCIONES = {
@@ -466,6 +466,7 @@ const ACCIONES = {
   renovada: 'Renovada', anulacion: 'Anulación', pago: 'Pago de cuota', pago_eliminado: 'Pago eliminado',
   adjunto: 'Póliza adjunta', adjunto_baja: 'Baja de adjunto', adjunto_eliminado: 'Adjunto eliminado',
   renovado: 'Renovado', migracion: 'Migración automática',
+  cobertura_vehiculo: 'Cobertura de un vehículo', avisos_cuotas_on: 'Avisos de cuota prendidos', avisos_cuotas_off: 'Avisos de cuota apagados',
 };
 
 // ── utilidades de las pantallas ──
@@ -511,6 +512,11 @@ function alEscribir(input, fn) {
 let _consulta = 0;   // descarta la respuesta de una búsqueda vieja que llega tarde
 
 /** Datos de una ficha: pares [título, html ya escapado]; un valor vacío se muestra como —. */
+/** Notas de un renglón o de varios: respeta los saltos de línea. */
+const nota = t => t ? `<span class="notas">${esc(t)}</span>` : '';
+/** Recuadro "Notas" de una ficha: lo que se escribió al cargar o editar. `editar`: onclick del botón (vacío = sin botón). */
+const tarjetaNotas = (id, texto, editar = '') => `<div class="tarjeta" id="${id}">${titulo('Notas', editar ? `<button class="chico" onclick="${editar}">Editar</button>` : '')}
+  ${texto ? `<p class="notas nota-grande">${esc(texto)}</p>` : '<p class="sutil">Sin notas. Se cargan con <b>Editar</b>.</p>'}</div>`;
 const datos = pares => `<dl class="datos">${pares.map(([t, v]) =>
   `<div><dt>${t}</dt><dd>${v === '' || v == null ? nada : v}</dd></div>`).join('')}</dl>`;
 const auditoria = x => `<p class="sutil chico">Cargado por ${esc(x.creado_por || '—')} el ${fechaHora(x.creado_en)}${x.modificado_en && x.modificado_en !== x.creado_en
@@ -531,7 +537,7 @@ function chipEstado(estado, dias) {
 function textoAsegurado(a) {
   if (!a) return nada;
   return `${esc(a.compania)} · <a onclick="irA('polizas/${a.poliza_id}')">póliza ${esc(a.numero)}</a>`
-    + `${a.flota ? ` <span class="sutil">(vía flota ${esc(a.flota)})</span>` : ''}${a.hasta ? ` <span class="sutil">hasta ${fecha(a.hasta)}</span>` : ''}`;
+    + `${a.flota ? ` <span class="sutil">(vía flota ${esc(a.flota)})</span>` : ''}${a.cobertura ? ` · ${esc(a.cobertura)}` : ''}${a.hasta ? ` <span class="sutil">hasta ${fecha(a.hasta)}</span>` : ''}`;
 }
 const chipSeguro = x => x.asegurado_por ? '<span class="chip verde">Asegurado</span>'
   : x.sin_seguro_vigente && x.activo !== 0 && x.activo !== false ? '<span class="chip rojo">Sin seguro vigente</span>' : '';
@@ -552,12 +558,14 @@ const BIENES = {
 function tablaPolizas(polizas, clave, { sinAsegurado = false } = {}) {
   if (!polizas.length) return vacio('No hay pólizas.');
   const ocultas = polizas.filter(p => p.anulada).length;
+  const conNotas = polizas.some(p => p.notas);   // la columna Notas solo si alguna tiene
   return `${clave && ocultas ? casillaOcultos(clave, ocultas) : ''}<table ${clave ? tablaOcultos(clave) : ''}><thead><tr><th>Póliza</th><th>Compañía</th>
-    ${sinAsegurado ? '' : '<th>Asegurado</th>'}<th>Cubre</th><th>Vigencia</th><th>Estado</th><th>Cuotas</th></tr></thead><tbody>
+    ${sinAsegurado ? '' : '<th>Asegurado</th>'}<th>Cubre</th><th>Vigencia</th><th>Estado</th><th>Cuotas</th>${conNotas ? '<th>Notas</th>' : ''}</tr></thead><tbody>
     ${polizas.map(p => `<tr class="${p.anulada && clave ? 'baja' : ''}"><td><a onclick="irA('polizas/${p.id}')"><b>${esc(p.numero)}</b></a></td>
       <td>${esc(p.compania)}</td>${sinAsegurado ? '' : `<td>${enlaceCliente(p.cliente_id, p.cliente)}</td>`}<td>${cubre(p)}</td>
       <td>${fecha(p.vigencia_desde)} – ${fecha(p.vigencia_hasta)}</td><td>${chipEstado(p.estado, p.dias_para_vencer)}</td>
-      <td>${esc(p.cuota_texto)}${p.vencimiento_cuota ? `<br><span class="sutil chico">vence ${fecha(p.vencimiento_cuota)}</span>` : ''}</td></tr>`).join('')}
+      <td>${esc(p.cuota_texto)}${p.vencimiento_cuota ? `<br><span class="sutil chico">vence ${fecha(p.vencimiento_cuota)}</span>` : ''}</td>
+      ${conNotas ? `<td>${nota(p.notas)}</td>` : ''}</tr>`).join('')}
   </tbody></table>`;
 }
 
@@ -565,11 +573,12 @@ function tablaPolizas(polizas, clave, { sinAsegurado = false } = {}) {
 function tablaVehiculos(vehiculos, clave) {
   if (!vehiculos.length) return vacio('No hay vehículos.');
   const bajas = vehiculos.filter(v => !v.activo).length;
+  const conNotas = vehiculos.some(v => v.notas);   // la columna Notas solo si alguno tiene
   return `${clave && bajas ? casillaOcultos(clave, bajas) : ''}<table ${clave ? tablaOcultos(clave) : ''}><thead><tr><th>Dominio</th><th>Marca y modelo</th>
-    <th>Tipo</th><th>Año</th><th>Dueño</th><th>Flota</th><th>Asegurado por</th><th>Seguro</th></tr></thead><tbody>
+    <th>Tipo</th><th>Año</th><th>Dueño</th><th>Flota</th><th>Asegurado por</th><th>Seguro</th>${conNotas ? '<th>Notas</th>' : ''}</tr></thead><tbody>
     ${vehiculos.map(v => `<tr class="${v.activo ? '' : 'baja'}"><td>${enlaceVehiculo(v.id, v.dominio)}</td><td>${esc([v.marca, v.modelo].filter(Boolean).join(' '))}</td>
       <td>${esc(v.tipo)}</td><td>${esc(v.anio)}</td><td>${enlaceCliente(v.cliente_id, v.cliente)}</td><td>${v.flota_id ? enlaceFlota(v.flota_id, v.flota) : ''}</td>
-      <td>${textoAsegurado(v.asegurado_por)}</td><td>${v.activo ? chipSeguro(v) : '<span class="chip">De baja</span>'}</td></tr>`).join('')}
+      <td>${textoAsegurado(v.asegurado_por)}</td><td>${v.activo ? chipSeguro(v) : '<span class="chip">De baja</span>'}</td>${conNotas ? `<td>${nota(v.notas)}</td>` : ''}</tr>`).join('')}
   </tbody></table>`;
 }
 
@@ -672,11 +681,12 @@ async function pintarClientes() {
   const clientes = await api('/api/clientes' + qs({ q, incluir_baja: true }));
   if (n !== _consulta || !$('#cl-tabla')) return;
   const bajas = clientes.filter(c => !c.activo).length;
+  const conNotas = clientes.some(c => c.notas);   // la columna Notas solo si alguno tiene
   $('#cl-tabla').innerHTML = !clientes.length ? vacio(!q ? 'Todavía no hay clientes: cargá el primero con <b>Nuevo cliente</b>.' : 'Ningún cliente coincide con la búsqueda.')
     : `${casillaOcultos('clientes', bajas)}<table ${tablaOcultos('clientes')}><thead><tr><th>Apellido y nombre</th><th>DNI / CUIT</th><th>Teléfono</th>
-      <th>Mail</th><th>Vehículos</th><th>Estado</th></tr></thead><tbody>
+      <th>Mail</th><th>Vehículos</th>${conNotas ? '<th>Notas</th>' : ''}<th>Estado</th></tr></thead><tbody>
       ${clientes.map(c => `<tr class="${c.activo ? '' : 'baja'}"><td>${enlaceCliente(c.id, c.apellido_nombre)}</td><td>${esc(c.documento)}</td>
-        <td>${esc(c.telefono)}</td><td>${esc(c.mail)}</td><td>${miles(c.vehiculos)}</td>
+        <td>${esc(c.telefono)}</td><td>${esc(c.mail)}</td><td>${miles(c.vehiculos)}</td>${conNotas ? `<td>${nota(c.notas)}</td>` : ''}
         <td>${c.activo ? '<span class="chip verde">Activo</span>' : '<span class="chip rojo">De baja</span>'}</td></tr>`).join('')}
     </tbody></table>`;
 }
@@ -704,7 +714,8 @@ async function fichaCliente(id) {
         <button class="${c.activo ? 'peligro' : ''}" onclick="hacer('/api/clientes/${c.id}/${c.activo ? 'baja' : 'alta'}', { listo: '${c.activo ? 'Cliente dado de baja.' : 'Cliente reactivado.'}' })">${c.activo ? 'Dar de baja' : 'Reactivar'}</button>
         ${soloAdmin(`<button class="peligro" onclick="hacer('/api/clientes/${c.id}', { metodo: 'DELETE', pregunta: '¿Eliminar este cliente? Es solo para uno cargado por error, sin vehículos, flotas ni pólizas.', listo: 'Cliente eliminado.', ir: 'clientes' })">Eliminar</button>`)}</div></div>
     <div class="tarjeta" id="cl-datos"><h3>Datos</h3>${datos([['DNI / CUIT', esc(c.documento)], ['Teléfono', esc(c.telefono)], ['Mail', esc(c.mail)],
-      ['Domicilio', esc(c.domicilio)], ['Notas', esc(c.notas)]])}${auditoria(c)}</div>
+      ['Domicilio', esc(c.domicilio)]])}${auditoria(c)}</div>
+    ${tarjetaNotas('cl-notas', c.notas, 'modalCliente(S.actual)')}
     <div class="tarjeta tabla-wrap" id="cl-vehiculos">${titulo('Vehículos', `<button class="chico" onclick="modalVehiculo(null, { cliente_id: ${c.id} })">Nuevo vehículo</button>`)}
       ${c.vehiculos.length || c.vehiculos_anteriores.length ? `${c.vehiculos_anteriores.length ? casillaOcultos('cl-veh', c.vehiculos_anteriores.length) : ''}
       <table ${tablaOcultos('cl-veh')}><thead><tr><th>Dominio</th><th>Marca y modelo</th><th>Año</th><th>Dueño desde</th><th>Asegurado por</th><th>Seguro</th></tr></thead><tbody>
@@ -715,7 +726,7 @@ async function fichaCliente(id) {
       </tbody></table>` : vacio('No tiene vehículos.')}</div>
     <div class="tarjeta tabla-wrap" id="cl-flotas">${titulo('Flotas', `<button class="chico" onclick="modalFlota(null, ${c.id})">Nueva flota</button>`)}
       ${c.flotas.length ? `${casillaOcultos('cl-flotas', c.flotas.filter(f => !f.activa).length)}<table ${tablaOcultos('cl-flotas')}><thead><tr><th>Flota</th><th>Vehículos</th><th>Notas</th></tr></thead><tbody>
-        ${c.flotas.map(f => `<tr class="${f.activa ? '' : 'baja'}"><td>${enlaceFlota(f.id, f.nombre)}</td><td>${miles(f.vehiculos)}</td><td>${esc(f.notas)}</td></tr>`).join('')}
+        ${c.flotas.map(f => `<tr class="${f.activa ? '' : 'baja'}"><td>${enlaceFlota(f.id, f.nombre)}</td><td>${miles(f.vehiculos)}</td><td>${nota(f.notas)}</td></tr>`).join('')}
       </tbody></table>` : vacio('No tiene flotas.')}</div>
     <div class="tarjeta tabla-wrap" id="cl-polizas">${titulo('Pólizas', c.activo ? `<button class="chico" onclick="modalPoliza(null, { cliente_id: ${c.id} })">Nueva póliza del cliente</button>` : '')}
       ${tablaPolizas(c.polizas, 'cl-pol', { sinAsegurado: true })}</div>
@@ -761,7 +772,9 @@ async function modalVehiculo(v, en = {}) {
     ${cInput('anio', 'Año', v?.anio, 'inputmode="numeric"')}
     ${cInput('uso', 'Uso', v?.uso, 'list="dl-uso"')}${lista('dl-uso', SUGERENCIAS.uso)}
     ${dueno}
-    ${v ? '' : cInput('desde', en.flota_id ? 'En la flota desde (vacío = hoy)' : 'Dueño desde (vacío = hoy)', '', 'type="date"')}`,
+    ${v ? '' : cInput('desde', en.flota_id ? 'En la flota desde (vacío = hoy)' : 'Dueño desde (vacío = hoy)', '', 'type="date"')}
+    ${!v && en.flota_id ? cInput('cobertura', 'Cobertura en la flota (vacía = la de la póliza)', '', 'list="dl-cobertura"') + lista('dl-cobertura', SUGERENCIAS.cobertura) : ''}
+    ${cArea('notas', 'Notas', v?.notas)}`,
   async d => {
     let r;
     if (v) r = await api('/api/vehiculos/' + v.id, { metodo: 'PUT', datos: d });
@@ -824,6 +837,7 @@ async function fichaVehiculo(id) {
           ${v.historial_seguro.map(a => `<tr><td>${esc(a.compania)}</td><td><a onclick="irA('polizas/${a.poliza_id}')">${esc(a.numero)}</a>${a.flota ? ` <span class="sutil">(flota ${esc(a.flota)})</span>` : ''}</td>
             <td>${fecha(a.desde)} – ${fecha(a.hasta)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
     </div>
+    ${tarjetaNotas('ve-notas', v.notas, 'modalVehiculo(S.actual)')}
     <div class="grilla">
       <div class="tarjeta tabla-wrap" id="ve-titulares"><h3>Titulares</h3><table><thead><tr><th>Cliente</th><th>Desde</th><th>Hasta</th></tr></thead><tbody>
         ${v.titulares.map(t => `<tr><td>${enlaceCliente(t.cliente_id, t.cliente)}</td><td>${fecha(t.desde)}</td><td>${t.hasta ? fecha(t.hasta) : '<span class="chip verde">Dueño actual</span>'}</td></tr>`).join('')}
@@ -875,7 +889,7 @@ async function listaFlotas() {
     <div class="tarjeta tabla-wrap" id="lista-flotas">${fl.length ? `${casillaOcultos('flotas', fl.filter(f => !f.activa).length)}<table ${tablaOcultos('flotas')}>
       <thead><tr><th>Flota</th><th>Cliente</th><th>Vehículos</th><th>Notas</th><th>Estado</th></tr></thead><tbody>
       ${fl.map(f => `<tr class="${f.activa ? '' : 'baja'}"><td>${enlaceFlota(f.id, f.nombre)}</td><td>${enlaceCliente(f.cliente_id, f.cliente)}</td>
-        <td>${miles(f.vehiculos)}</td><td>${esc(f.notas)}</td><td>${f.activa ? '<span class="chip verde">Activa</span>' : '<span class="chip rojo">De baja</span>'}</td></tr>`).join('')}
+        <td>${miles(f.vehiculos)}</td><td>${nota(f.notas)}</td><td>${f.activa ? '<span class="chip verde">Activa</span>' : '<span class="chip rojo">De baja</span>'}</td></tr>`).join('')}
     </tbody></table>` : vacio('Todavía no hay flotas: se crean con <b>Nueva flota</b> o desde la ficha del cliente.')}</div>`;
 }
 
@@ -897,11 +911,25 @@ async function modalVincular(fl) {
   formModal('f-vincular', 'Vincular un vehículo a ' + esc(fl.nombre), `
     ${vs.length ? cSelect('vehiculo_id', 'Vehículo de ' + esc(fl.cliente), vs.map(v => [v.id, `${v.dominio} — ${[v.marca, v.modelo].filter(Boolean).join(' ')}${v.flota ? ` (hoy en la flota ${v.flota})` : ''}`]),
       '', 'Elegí el vehículo…', 'required', 'ancho') : `<p class="ancho">${esc(fl.cliente)} no tiene otros vehículos activos. Usá <b>Cargar vehículo nuevo</b>.</p>`}
-    ${cInput('desde', 'En la flota desde (vacío = hoy)', '', 'type="date"')}`,
+    ${cInput('desde', 'En la flota desde (vacío = hoy)', '', 'type="date"')}
+    ${cInput('cobertura', 'Cobertura en la flota (vacía = la de la póliza)', '', 'list="dl-cobertura"')}${lista('dl-cobertura', SUGERENCIAS.cobertura)}`,
   async d => {
     await api(`/api/flotas/${fl.id}/vehiculos`, { metodo: 'POST', datos: d });
     cerrarModal(); avisar('Vehículo vinculado a la flota.'); irA('flotas/' + fl.id);
   }, 'Vincular', '<p class="sutil">Solo los vehículos cuyo dueño actual es el cliente de la flota.</p>');
+}
+
+/** La cobertura propia de un vehículo dentro de la flota (cada unidad la suya); vacía = la de la póliza de la flota. */
+function modalCoberturaFlota(fl, vehiculoId) {
+  const v = fl.vehiculos.find(x => x.vehiculo_id === vehiculoId && x.pertenece);
+  const dePoliza = fl.asegurada_por?.cobertura;
+  formModal('f-cobertura-flota', 'Cobertura de ' + esc(v.dominio) + ' en la flota', `
+    ${cInput('cobertura', 'Cobertura de este vehículo', v.cobertura, 'list="dl-cobertura" autofocus', 'ancho')}${lista('dl-cobertura', SUGERENCIAS.cobertura)}`,
+  async d => {
+    await api(`/api/flotas/${fl.id}/vehiculos/${vehiculoId}/cobertura`, { metodo: 'PUT', datos: d });
+    cerrarModal(); avisar('Cobertura guardada.'); irA('flotas/' + fl.id);
+  }, 'Guardar', `<p class="sutil">Cada vehículo de la flota puede tener su propia cobertura (riesgo total, terceros completo…).
+    Vacía, usa la de la póliza de la flota${dePoliza ? ` (<b>${esc(dePoliza)}</b>)` : ''}.</p>`);
 }
 
 function modalQuitar(flotaId, vehiculoId, dominio) {
@@ -923,14 +951,16 @@ async function fichaFlota(id) {
         <button class="${fl.activa ? 'peligro' : ''}" onclick="hacer('/api/flotas/${fl.id}/${fl.activa ? 'baja' : 'alta'}', { listo: '${fl.activa ? 'Flota dada de baja.' : 'Flota reactivada.'}' })">${fl.activa ? 'Dar de baja' : 'Reactivar'}</button>
         ${soloAdmin(`<button class="peligro" onclick="hacer('/api/flotas/${fl.id}', { metodo: 'DELETE', pregunta: '¿Eliminar esta flota? Es solo para una cargada por error, sin vehículos ni pólizas.', listo: 'Flota eliminada.', ir: 'flotas' })">Eliminar</button>`)}</div></div>
     <div class="tarjeta" id="fl-datos"><h3>Datos</h3>${datos([['Cliente', enlaceCliente(fl.cliente_id, fl.cliente)],
-      ['Asegurada por', a ? `${esc(a.compania)} · <a onclick="irA('polizas/${a.poliza_id}')">póliza ${esc(a.numero)}</a> <span class="sutil">hasta ${fecha(a.hasta)}</span>` : '<span class="chip rojo">Sin póliza vigente</span>'],
-      ['Notas', esc(fl.notas)]])}${auditoria(fl)}</div>
+      ['Asegurada por', a ? `${esc(a.compania)} · <a onclick="irA('polizas/${a.poliza_id}')">póliza ${esc(a.numero)}</a> <span class="sutil">hasta ${fecha(a.hasta)}</span>` : '<span class="chip rojo">Sin póliza vigente</span>']])}${auditoria(fl)}</div>
+    ${tarjetaNotas('fl-notas', fl.notas, 'modalFlota(S.actual)')}
     <div class="tarjeta tabla-wrap" id="fl-vehiculos">${titulo('Vehículos de la flota', `<button class="chico" onclick="modalVehiculo(null, { flota_id: ${fl.id}, flota: S.actual.nombre })">Cargar vehículo nuevo</button>
         <button class="chico" onclick="modalVincular(S.actual)">Vincular vehículo existente</button>`)}
-      ${fl.vehiculos.length ? `${fuera ? casillaOcultos('fl-veh', fuera) : ''}<table ${tablaOcultos('fl-veh')}><thead><tr><th>Dominio</th><th>Marca y modelo</th><th>Año</th><th>Desde</th><th>Hasta</th><th></th></tr></thead><tbody>
+      ${fl.vehiculos.length ? `${fuera ? casillaOcultos('fl-veh', fuera) : ''}<table ${tablaOcultos('fl-veh')}><thead><tr><th>Dominio</th><th>Marca y modelo</th><th>Año</th><th>Cobertura</th><th>Desde</th><th>Hasta</th><th></th></tr></thead><tbody>
         ${fl.vehiculos.map(v => `<tr class="${v.pertenece ? '' : 'baja'}"><td>${enlaceVehiculo(v.vehiculo_id, v.dominio)}</td><td>${esc([v.marca, v.modelo].filter(Boolean).join(' '))}</td>
-          <td>${esc(v.anio)}</td><td>${fecha(v.desde)}</td><td>${v.hasta ? fecha(v.hasta) : ''}</td>
-          <td>${v.pertenece ? `<button class="chico" onclick="modalQuitar(${fl.id}, ${v.vehiculo_id}, S.actual.vehiculos.find(x => x.vehiculo_id === ${v.vehiculo_id}).dominio)">Sacar de la flota</button>` : '<span class="chip">Ya no pertenece</span>'}</td></tr>`).join('')}
+          <td>${esc(v.anio)}</td><td>${v.cobertura ? `<b>${esc(v.cobertura)}</b>` : `<span class="sutil">la de la póliza${a?.cobertura ? ': ' + esc(a.cobertura) : ''}</span>`}</td>
+          <td>${fecha(v.desde)}</td><td>${v.hasta ? fecha(v.hasta) : ''}</td>
+          <td>${v.pertenece ? `<div class="botones"><button class="chico" onclick="modalCoberturaFlota(S.actual, ${v.vehiculo_id})">Cobertura</button>
+            <button class="chico" onclick="modalQuitar(${fl.id}, ${v.vehiculo_id}, S.actual.vehiculos.find(x => x.vehiculo_id === ${v.vehiculo_id}).dominio)">Sacar de la flota</button></div>` : '<span class="chip">Ya no pertenece</span>'}</td></tr>`).join('')}
       </tbody></table>` : vacio('La flota no tiene vehículos todavía.')}</div>
     <div class="tarjeta tabla-wrap" id="fl-polizas"><h3>Pólizas de la flota</h3>${tablaPolizas(fl.polizas, 'fl-pol')}</div>
     ${tarjetaHistorial(fl.historial)}`;
@@ -1108,6 +1138,10 @@ async function subirAdjuntoPoliza(polizaId, input) {
   } catch (e) { avisar(e.message, true); input.value = ''; }
 }
 
+/** La campanita de la tarjeta Cuotas: prende o apaga los avisos de vencimiento de cuota de esta póliza. */
+const botonCampana = p => `<button class="chico campana${p.avisar_cuotas ? ' prendida' : ''}" id="po-campana" aria-pressed="${p.avisar_cuotas ? 'true' : 'false'}"
+  title="${p.avisar_cuotas ? 'Apagar' : 'Prender'} los avisos de vencimiento de cuota de esta póliza"
+  onclick="hacer('/api/polizas/${p.id}/avisar-cuotas', { datos: { activo: ${!p.avisar_cuotas} }, listo: '${p.avisar_cuotas ? 'Avisos de cuota apagados.' : 'Avisos de cuota prendidos.'}' })"><span aria-hidden="true">${p.avisar_cuotas ? '🔔' : '🔕'}</span> Avisos de cuota: ${p.avisar_cuotas ? 'prendidos' : 'apagados'}</button>`;
 async function fichaPoliza(id) {
   const p = S.actual = await api('/api/polizas/' + id);
   const frec = FRECUENCIAS.find(([k]) => k === p.frecuencia_refacturacion);
@@ -1125,14 +1159,17 @@ async function fichaPoliza(id) {
       [p.tipo === 'personal' ? 'Titular' : 'Asegurado', enlaceCliente(p.cliente_id, p.cliente)], ['Cubre', cubre(p)], ...(BIENES[p.tipo]?.datos ?? []).map(([k, t]) => [t, esc(p[k])]), ['Cobertura', esc(p.cobertura)], ['Zona de riesgo', esc(p.zona_riesgo)],
       ['Vigencia desde', fecha(p.vigencia_desde)], ['Vigencia hasta', fecha(p.vigencia_hasta)], ['Medio de pago', esc(p.medio_pago)],
       ['Plan de pagos', `${miles(p.cantidad_cuotas)} cuota${p.cantidad_cuotas === 1 ? '' : 's'}`], ['Refacturación', esc(frec ? frec[1] : p.frecuencia_refacturacion)],
-      ['Vencimiento de la cuota 1', fecha(p.primer_vencimiento)], ['Notas', esc(p.notas)]])}${auditoria(p)}</div>
+      ['Vencimiento de la cuota 1', fecha(p.primer_vencimiento)]])}${auditoria(p)}</div>
+    ${tarjetaNotas('po-notas', p.notas, p.anulada ? '' : 'modalPoliza(S.actual)')}
     <div class="grilla">
-      <div class="tarjeta" id="po-cuotas">${titulo('Cuotas', !p.anulada && p.proxima_cuota != null ? '<button class="chico primario" onclick="modalPago(S.actual)">Registrar pago</button>' : '')}
+      <div class="tarjeta" id="po-cuotas">${titulo('Cuotas', (p.anulada ? '' : botonCampana(p)) + (!p.anulada && p.proxima_cuota != null ? '<button class="chico primario" onclick="modalPago(S.actual)">Registrar pago</button>' : ''))}
+        ${p.anulada ? '' : `<p class="sutil chico" id="po-avisos-cuota">${p.avisar_cuotas ? 'Avisos de cuota <b>prendidos</b>: sus vencimientos aparecen en Alertas, en el mail y en el Cronograma.'
+          : 'Avisos de cuota <b>apagados</b>: sus vencimientos no aparecen en Alertas, ni en el mail ni en el Cronograma. Se prenden con la campanita.'}</p>`}
         <p class="numero-mediano">${esc(p.cuota_texto) || nada}</p>
         ${p.vencimiento_cuota ? `<p>Próximo vencimiento: <b>${fecha(p.vencimiento_cuota)}</b></p>` : ''}
         ${p.pagos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Cuota</th><th>Pagada el</th><th>Vencía</th><th>Próximo venc.</th><th>Notas</th><th>Cargó</th></tr></thead><tbody>
           ${p.pagos.map(x => `<tr><td><b>${x.numero_cuota} de ${p.cantidad_cuotas}</b></td><td>${fecha(x.fecha_pago)}</td><td>${fecha(x.vencimiento_pagado)}</td>
-            <td>${fecha(x.nuevo_vencimiento)}</td><td>${esc(x.notas)}</td><td class="sutil chico">${esc(x.creado_por)}</td></tr>`).join('')}</tbody></table></div>
+            <td>${fecha(x.nuevo_vencimiento)}</td><td>${nota(x.notas)}</td><td class="sutil chico">${esc(x.creado_por)}</td></tr>`).join('')}</tbody></table></div>
           ${soloAdmin(`<button class="chico peligro" onclick="hacer('/api/polizas/${p.id}/pagos/ultimo', { metodo: 'DELETE', pregunta: '¿Borrar el último pago? Es para corregir uno cargado por error; queda en el historial.', listo: 'Último pago borrado.' })">Borrar el último pago</button>`)}`
           : '<p class="sutil">Sin pagos registrados.</p>'}</div>
       <div class="tarjeta" id="po-cadena"><h3>Renovaciones</h3>
@@ -1142,8 +1179,8 @@ async function fichaPoliza(id) {
             ${chipEstado(x.estado)}</div>`).join('') : '<p class="sutil">No renueva a otra ni fue renovada todavía.</p>'}</div>
     </div>
     <div class="grilla">
-      ${p.tipo === 'personal' ? tarjetaAsegurados(p) : p.tipo !== 'vehiculo' && p.tipo !== 'flota' ? '' : `<div class="tarjeta tabla-wrap" id="po-cubiertos"><h3>Vehículos cubiertos</h3>${p.vehiculos_cubiertos.length ? `<table><thead><tr><th>Dominio</th><th>Desde</th><th>Hasta</th></tr></thead><tbody>
-        ${p.vehiculos_cubiertos.map(v => `<tr><td>${enlaceVehiculo(v.vehiculo_id, v.dominio)}</td><td>${fecha(v.desde)}</td><td>${fecha(v.hasta)}</td></tr>`).join('')}</tbody></table>`
+      ${p.tipo === 'personal' ? tarjetaAsegurados(p) : p.tipo !== 'vehiculo' && p.tipo !== 'flota' ? '' : `<div class="tarjeta tabla-wrap" id="po-cubiertos"><h3>Vehículos cubiertos</h3>${p.vehiculos_cubiertos.length ? `<table><thead><tr><th>Dominio</th><th>Cobertura</th><th>Desde</th><th>Hasta</th></tr></thead><tbody>
+        ${p.vehiculos_cubiertos.map(v => `<tr><td>${enlaceVehiculo(v.vehiculo_id, v.dominio)}</td><td>${esc(v.cobertura) || nada}</td><td>${fecha(v.desde)}</td><td>${fecha(v.hasta)}</td></tr>`).join('')}</tbody></table>`
         : vacio(p.flota_id ? 'La flota no tuvo vehículos durante la vigencia.' : 'Sin vehículos.')}</div>`}
       <div class="tarjeta" id="po-adjunto">${titulo('Póliza original', p.adjunto && !p.anulada ? `<button class="chico peligro" onclick="hacer('/api/poliza-adjuntos/${p.adjunto.id}/baja', { pregunta: '¿Dar de baja el archivo adjunto? No se borra: queda entre los anteriores.', listo: 'Adjunto dado de baja.' })">Dar de baja</button>` : '')}
         ${p.adjunto ? verAdjunto(p.adjunto) : '<p class="sutil">Sin la póliza original adjunta.</p>'}
@@ -1162,9 +1199,9 @@ async function listaCompanias() {
   $('#vista').innerHTML = `
     <div class="encabezado"><h2>Compañías</h2><div class="botones">${soloAdmin('<button class="primario" onclick="modalCompania()">Nueva compañía</button>')}</div></div>
     <div class="tarjeta tabla-wrap" id="lista-companias">${cs.length ? `${casillaOcultos('companias', cs.filter(c => !c.activa).length)}<table ${tablaOcultos('companias')}>
-      <thead><tr><th>Compañía</th><th>CUIT</th><th>Código de productor</th><th>Teléfono de siniestros</th><th>Pólizas</th><th>Estado</th></tr></thead><tbody>
+      <thead><tr><th>Compañía</th><th>CUIT</th><th>Código de productor</th><th>Teléfono de siniestros</th><th>Pólizas</th>${cs.some(c => c.notas) ? '<th>Notas</th>' : ''}<th>Estado</th></tr></thead><tbody>
       ${cs.map(c => `<tr class="${c.activa ? '' : 'baja'}"><td><a onclick="irA('companias/${c.id}')"><b>${esc(c.nombre)}</b></a></td><td>${esc(c.cuit)}</td>
-        <td>${esc(c.codigo_productor)}</td><td>${esc(c.telefono_siniestros)}</td><td>${miles(c.polizas)}</td>
+        <td>${esc(c.codigo_productor)}</td><td>${esc(c.telefono_siniestros)}</td><td>${miles(c.polizas)}</td>${cs.some(c => c.notas) ? `<td>${nota(c.notas)}</td>` : ''}
         <td>${c.activa ? '<span class="chip verde">Activa</span>' : '<span class="chip rojo">De baja</span>'}</td></tr>`).join('')}
     </tbody></table>` : vacio('No hay compañías cargadas.')}</div>`;
 }
@@ -1193,7 +1230,8 @@ async function fichaCompania(id) {
         <button class="${c.activa ? 'peligro' : ''}" onclick="hacer('/api/companias/${c.id}/${c.activa ? 'baja' : 'alta'}', { listo: '${c.activa ? 'Compañía dada de baja.' : 'Compañía reactivada.'}' })">${c.activa ? 'Dar de baja' : 'Reactivar'}</button>
         <button class="peligro" onclick="hacer('/api/companias/${c.id}', { metodo: 'DELETE', pregunta: '¿Eliminar esta compañía? Solo se puede si no tiene pólizas.', listo: 'Compañía eliminada.', ir: 'companias' })">Eliminar</button>`)}</div></div>
     <div class="tarjeta" id="co-datos"><h3>Datos</h3>${datos([['CUIT', esc(c.cuit)], ['Código de productor', esc(c.codigo_productor)],
-      ['Teléfono de siniestros', esc(c.telefono_siniestros)], ['Teléfono', esc(c.telefono)], ['Mail', esc(c.mail)], ['Web / portal', esc(c.web)], ['Notas', esc(c.notas)]])}${auditoria(c)}</div>
+      ['Teléfono de siniestros', esc(c.telefono_siniestros)], ['Teléfono', esc(c.telefono)], ['Mail', esc(c.mail)], ['Web / portal', esc(c.web)]])}${auditoria(c)}</div>
+    ${tarjetaNotas('co-notas', c.notas, S.usuario?.es_admin ? 'modalCompania(S.actual)' : '')}
     <div class="tarjeta tabla-wrap" id="co-dominios"><h3>Dominios asegurados hoy (${c.dominios_asegurados.length})</h3>
       ${c.dominios_asegurados.length ? `<table><thead><tr><th>Dominio</th><th>Póliza</th><th>Flota</th><th>Hasta</th></tr></thead><tbody>
         ${c.dominios_asegurados.map(d => `<tr><td>${enlaceVehiculo(d.vehiculo_id, d.dominio)}</td><td><a onclick="irA('polizas/${d.poliza_id}')">${esc(d.numero)}</a></td>
@@ -1328,7 +1366,7 @@ function tablaDocumentos(docs, clave, { conTitular = false } = {}) {
     ${orden.map(d => `<tr class="${clave && docOculto(d) ? 'baja' : ''}"><td><b>${esc(d.tipo)}</b></td><td>${numeroDoc(d)}</td>
       ${conTitular ? `<td>${d.vehiculo_id ? enlaceVehiculo(d.vehiculo_id, d.dominio) : enlaceCliente(d.cliente_id, d.cliente)}</td>` : ''}
       <td>${fecha(d.vencimiento)}</td><td>${chipDoc(d)}</td><td>${d.foto ? verAdjuntoChico(d.foto, FOTO_DOC, 'Foto') : nada}</td>
-      <td>${esc(d.notas)}</td><td><div class="botones">${accionesDoc(d)}</div></td></tr>`).join('')}
+      <td>${nota(d.notas)}</td><td><div class="botones">${accionesDoc(d)}</div></td></tr>`).join('')}
   </tbody></table>`;
 }
 
@@ -1420,7 +1458,8 @@ async function verDocumento(id) {
   const foto = d.foto ? verAdjunto(d.foto, FOTO_DOC, 'Foto del documento') : '<p class="sutil">Sin foto.</p>';
   abrirModal(`<h2>${nombreDoc(d)} <span class="sutil">de ${esc(d.titular)}</span></h2>
     <p class="sutil">El papel del documento y su historia. El número y el vencimiento se corrigen con <b>Editar</b>; uno nuevo se carga con <b>Renovar</b>.</p>
-    <div id="doc-datos">${datos([['Tipo', esc(d.tipo)], ['Número', numeroDoc(d)], ['Vence', fecha(d.vencimiento)], ['Estado', chipDoc(d)], ['Notas', esc(d.notas)]])}</div>
+    <div id="doc-datos">${datos([['Tipo', esc(d.tipo)], ['Número', numeroDoc(d)], ['Vence', fecha(d.vencimiento)], ['Estado', chipDoc(d)]])}</div>
+    <div class="bloque" id="doc-notas"><h3>Notas</h3>${d.notas ? `<p class="notas nota-grande">${esc(d.notas)}</p>` : '<p class="sutil">Sin notas. Se cargan con <b>Editar</b>.</p>'}</div>
     <div class="bloque" id="doc-foto">${titulo('Foto del documento', quitar)}${foto}
       ${d.activo ? `<form id="f-doc-foto"><div class="campos">${campoFotoDoc(d.foto ? 'Reemplazar la foto (la actual queda entre las anteriores)' : 'Subir la foto')}</div>
         <p class="error"></p><div class="botones"><button class="primario" type="submit">${d.foto ? 'Reemplazar' : 'Subir foto'}</button></div></form>`
@@ -1606,7 +1645,7 @@ const formSeccion = (id, cuerpo, boton) => `<form id="${id}">${cuerpo}<p class="
 // el ritmo de las alertas: un par aviso_<tipo> / urgente_<tipo> por tipo (las claves de la API)
 const RITMOS = [
   ['vigencia', 'Fin de vigencia', 'N define también cuándo una póliza pasa a "por vencer".'],
-  ['cuota', 'Cuota / refacturación', 'Apagado (de fábrica): ni alertas ni cronograma de cuotas; los pagos se cargan desde la ficha de la póliza. Prendido, una cuota vencida sin pagar sigue avisando hasta que se carga el pago.'],
+  ['cuota', 'Cuota / refacturación', 'Solo para las pólizas con la campanita prendida (tarjeta Cuotas de su ficha). Una cuota vencida sin pagar sigue avisando hasta que se carga el pago.'],
   ['documentacion', 'Documentación', 'N define también cuándo un documento pasa a "por vencer".'],
 ];
 /** El aviso de que la contraseña SMTP cargada no se puede leer (falta o cambió la clave de data/): tal cual lo manda el servidor. */
@@ -1620,14 +1659,11 @@ const SECCIONES_OPCIONES = {
       <p class="sutil">Cada alerta <b>aparece</b> N días antes del vencimiento y se ve todos los días desde ahí, en la app y en el mail;
         se pone <b>en rojo</b> (urgente) cuando faltan M días o menos. Valen para todas las pólizas y documentos.</p>
       ${formSeccion('f-op-avisos', `<div class="ritmos">${RITMOS.map(([t, nombre, nota]) => `<fieldset class="ritmo" id="op-ritmo-${t}"><legend>${nombre}</legend>
-        ${t === 'cuota' ? `<label class="check" id="op-avisar-cuotas"><input type="checkbox" name="avisar_cuotas" ${op.avisar_cuotas ? 'checked' : ''}>
-          Avisar los vencimientos de cuota (alertas, mail y cronograma)</label>` : ''}
         <div class="campos">${cInput('aviso_' + t, 'Aparece N días antes', op['aviso_' + t], 'inputmode="numeric"')}
           ${cInput('urgente_' + t, 'En rojo cuando faltan M días o menos', op['urgente_' + t], 'inputmode="numeric"')}</div>
         <p class="sutil chico">${nota}</p></fieldset>`).join('')}</div>
         <p class="sutil chico">N va de 1 a 365; M de 0 (solo el último día) a 365, y no puede ser mayor que N.</p>`, 'Guardar avisos')}</div>`,
-    armar: d => ({ ...Object.fromEntries(RITMOS.flatMap(([t]) => [['aviso_' + t, d['aviso_' + t]], ['urgente_' + t, d['urgente_' + t]]])),
-      avisar_cuotas: !!d.avisar_cuotas }),
+    armar: d => Object.fromEntries(RITMOS.flatMap(([t]) => [['aviso_' + t, d['aviso_' + t]], ['urgente_' + t, d['urgente_' + t]]])),
     listo: 'Avisos guardados.',
   },
   'op-destinatarios': {

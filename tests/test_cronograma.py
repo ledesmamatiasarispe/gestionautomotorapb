@@ -19,11 +19,11 @@ def test_proyeccion_no_pasa_de_la_vigencia_ni_de_las_cuotas():
 
 
 def test_cronograma_por_mes_y_por_anio(api):
-    ok(api.patch("/api/opciones", json={"avisar_cuotas": True}))   # apagado de fábrica
     cl = cliente(api)
     v = vehiculo(api, "AAA123", cl["id"])
     p = ok(poliza(api, "1", desde="2026-01-10", hasta="2026-04-10", vehiculo_id=v["id"], cantidad_cuotas=3,
                   frecuencia_refacturacion="mensual", primer_vencimiento="2026-01-15"))
+    ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": True}))   # la campanita, apagada de fábrica
     ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-01-14"}))   # cuota 2 vence 15/02
     anulada = ok(poliza(api, "2", desde="2026-05-01", hasta="2026-06-01", vehiculo_id=v["id"]))
     ok(api.post(f"/api/polizas/{anulada['id']}/anular", json={"motivo": "prueba"}))

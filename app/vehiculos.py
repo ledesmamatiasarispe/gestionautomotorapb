@@ -28,7 +28,7 @@ _FORMATOS = {
 POSICIONES_FIJAS = ("frente", "lateral_izq", "lateral_der", "trasera")
 POSICIONES = POSICIONES_FIJAS + ("extra",)
 MAX_ARCHIVADAS = 5
-CAMPOS = ("dominio", "marca", "modelo", "tipo", "anio", "uso")
+CAMPOS = ("dominio", "marca", "modelo", "tipo", "anio", "uso", "notas")
 
 
 def limpiar_dominio(valor) -> str:
@@ -47,7 +47,7 @@ def normalizar_dominio(valor) -> str:
 
 
 def _datos(c, datos: dict, excepto: int | None = None) -> dict:
-    d = {k: _texto(datos.get(k), k, obligatorio=False) for k in ("marca", "modelo", "tipo", "uso")}
+    d = {k: _texto(datos.get(k), k, obligatorio=False) for k in ("marca", "modelo", "tipo", "uso", "notas")}
     d["dominio"] = normalizar_dominio(datos.get("dominio"))
     d["anio"] = _numero(datos.get("anio"), "el año", entero=True, minimo=1900, maximo=2100)
     otro = c.execute("SELECT id FROM vehiculos WHERE dominio=? AND id IS NOT ?", (d["dominio"], excepto)).fetchone()
@@ -101,7 +101,7 @@ def listar(*, q: str = "", incluir_baja: bool = False, sin_seguro: bool = False,
     return [v for v in filas if v["sin_seguro_vigente"] and v["activo"]] if sin_seguro else filas
 
 
-def crear(usuario: dict, *, cliente_id=None, desde=None, flota_id=None, **datos) -> dict:
+def crear(usuario: dict, *, cliente_id=None, desde=None, flota_id=None, cobertura="", **datos) -> dict:
     """Alta con su titular inicial (desde = hoy si no se dice). Con flota_id es el alta DESDE LA FLOTA: el titular es
     el cliente de la flota y el vehículo entra a ella en la misma transacción."""
     desde = _fecha(desde, "la fecha desde la que es el dueño", obligatorio=False) or _hoy()
@@ -120,7 +120,7 @@ def crear(usuario: dict, *, cliente_id=None, desde=None, flota_id=None, **datos)
         _insertar(c, usuario, "vehiculo_titulares", {"vehiculo_id": nuevo, "cliente_id": cliente_id, "desde": desde},
                   "vehiculo", "titular", nuevo)
         if flota:
-            flotas._entrar_a_flota(c, usuario, flota, nuevo, desde)
+            flotas._entrar_a_flota(c, usuario, flota, nuevo, desde, cobertura)
         return _ficha(c, nuevo)
 
 

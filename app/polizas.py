@@ -99,12 +99,13 @@ def _dias_por_vencer(c) -> int:
 
 _SQL_COBERTURAS = f"""
 SELECT p.id AS poliza_id, p.numero, p.compania_id, co.nombre AS compania, p.vehiculo_id AS vehiculo_id, v.dominio,
-       NULL AS flota_id, NULL AS flota, p.vigencia_desde AS desde, p.vigencia_hasta AS hasta
+       NULL AS flota_id, NULL AS flota, p.vigencia_desde AS desde, p.vigencia_hasta AS hasta, p.cobertura AS cobertura
   FROM polizas p JOIN companias co ON co.id = p.compania_id JOIN vehiculos v ON v.id = p.vehiculo_id
  WHERE p.anulada = 0 AND (:v IS NULL OR p.vehiculo_id = :v) AND p.id IS NOT :x
 UNION ALL
 SELECT p.id, p.numero, p.compania_id, co.nombre, fv.vehiculo_id, v.dominio, f.id, f.nombre,
-       max(p.vigencia_desde, fv.desde), min(p.vigencia_hasta, coalesce(fv.hasta, '{_FIN}'))
+       max(p.vigencia_desde, fv.desde), min(p.vigencia_hasta, coalesce(fv.hasta, '{_FIN}')),
+       coalesce(nullif(fv.cobertura, ''), p.cobertura)   -- la propia del vehículo en la flota manda
   FROM flota_vehiculos fv JOIN polizas p ON p.flota_id = fv.flota_id JOIN companias co ON co.id = p.compania_id
   JOIN vehiculos v ON v.id = fv.vehiculo_id JOIN flotas f ON f.id = fv.flota_id
  WHERE p.anulada = 0 AND (:v IS NULL OR fv.vehiculo_id = :v) AND p.id IS NOT :x
@@ -163,7 +164,8 @@ def asegurado_por(cob: dict | None) -> dict | None:
     """Lo que muestran las pantallas como "asegurado por" a partir de una cobertura (None = sin seguro vigente)."""
     if not cob:
         return None
-    return {k: cob[k] for k in ("compania_id", "compania", "poliza_id", "numero", "flota_id", "flota", "desde", "hasta")}
+    return {k: cob[k] for k in ("compania_id", "compania", "poliza_id", "numero", "flota_id", "flota", "desde", "hasta",
+                                "cobertura")}
 
 
 def coberturas_vigentes(c) -> dict[int, dict]:
@@ -268,7 +270,7 @@ def _cadena(c, poliza_id: int) -> list[dict]:
 def ficha(poliza_id: int) -> dict:
     with transaccion() as c:
         p = _poliza(c, poliza_id)
-        cubiertos = [{k: cob[k] for k in ("vehiculo_id", "dominio", "desde", "hasta")}
+        cubiertos = [{k: cob[k] for k in ("vehiculo_id", "dominio", "desde", "hasta", "cobertura")}
                      for cob in _coberturas(c) if cob["poliza_id"] == poliza_id]
         return {**p,
                 "proximo_vencimiento_sugerido": proximo_vencimiento_sugerido(p),
@@ -418,12 +420,24 @@ def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
                                                      _fecha(base["vigencia_desde"], "la vigencia desde"))
         d = _validar(c, base)
         _exigir_sin_superposicion(c, d)
-        nuevo = _insertar(c, usuario, "polizas", {**d, "renueva_a_id": poliza_id}, "poliza")
+        nuevo = _insertar(c, usuario, "polizas", {**d, "renueva_a_id": poliza_id, "avisar_cuotas": ant["avisar_cuotas"]}, "poliza")
         for a in c.execute("SELECT cliente_id, nombre, documento FROM poliza_asegurados WHERE poliza_id=? ORDER BY id",
                            (poliza_id,)).fetchall():   # la renovación asegura a las mismas personas
             _insertar(c, usuario, "poliza_asegurados", {**dict(a), "poliza_id": nuevo}, "poliza", "asegurado_alta", nuevo)
         _registrar(c, usuario, "poliza", poliza_id, "renovada", None, {"renovada_por_id": nuevo, "numero": d["numero"]})
         return _poliza(c, nuevo)
+
+
+def avisar_cuotas(usuario: dict, poliza_id: int, *, activo) -> dict:
+    """La campanita de la tarjeta Cuotas: prende o apaga los avisos de vencimiento de cuota de ESTA póliza (alertas,
+    mail y cronograma; opciones.py). La renovación la hereda."""
+    if activo not in (True, False):
+        raise ErrorDeNegocio("Los avisos de cuota se prenden (true) o se apagan (false).")
+    with transaccion() as c:
+        _editable(c, poliza_id)
+        _actualizar(c, usuario, "polizas", poliza_id, {"avisar_cuotas": int(activo)}, "poliza",
+                    "avisos_cuotas_on" if activo else "avisos_cuotas_off")
+        return _poliza(c, poliza_id)
 
 
 def anular(usuario: dict, poliza_id: int, *, motivo) -> dict:

@@ -174,6 +174,7 @@ contra un servidor local), AUTO_MAIL=0 (no arranca el programador del resumen se
   tests/            conftest.py (AUTO_REPO=""), test_api.py (fixture `api` + error(), sesión, pantalla, validadores),
                     test_usuarios.py, test_actualizador.py. 20 tests, todos pasan.
   .github/workflows/release.yml, .gitignore, iniciar.bat (abre :8097 y corre .venv\Scripts\python.exe -m app),
+  iniciar.sh (lo mismo en Linux; la primera vez crea el .venv),
   requirements.txt / requirements-dev.txt (los mismos). .venv con Python 3.11.5 (el mismo de UltraMantenimiento).
 
 Para sumar una pantalla: casos de uso en el módulo de su área (app/<area>.py, ver 7.1), rutas delgadas en main.py,
@@ -468,7 +469,7 @@ estilos al final de styles.css, pasos en ayuda.js. Alertas, cronograma, document
          clave / aplican / total / huerfanos; "sinCubrir" = claves de PASOS que ningún escenario abrió).
       4. BORRAR frontend/_t.html y apagar el servidor.
     Los datos de prueba tienen que incluir una póliza PERSONAL (con personas aseguradas) y una de un BIEN (celular), que
-    abren 4 escenarios propios, y avisar_cuotas PRENDIDO (de fábrica viene apagado y sin él no hay alertas de cuota).
+    abren 4 escenarios propios, y alguna póliza con la campanita de avisos de cuota PRENDIDA (viene apagada y sin ella no hay alertas de cuota).
     "Ver anteriores" (ficha del vehículo) solo aparece si hay fotos reemplazadas.
     Con datos: 0 huérfanos. Con la base vacía solo quedan los que dependen de datos (tablas vacías, botones de filas,
     alertas, fichas que no se pueden abrir); en el tour, los pasos de ficha se muestran centrados.
@@ -646,9 +647,26 @@ y columnas marca/modelo/domicilio (solo se guardan las del bien elegido). poliza
 dicen qué datos pide cada uno: mantener las dos iguales. tipo = vehiculo|flota|celular|hogar|consorcio|personal.
 Columnas nuevas por _agregar_columnas (no hace falta reconstruir la tabla).
 
-CUOTAS APAGADAS DE FÁBRICA (2026-11-04, usuario): opción avisar_cuotas (Opciones > Avisos, tarjeta de cuotas). Apaga
-juntas las alertas de cuota (y su renglón en el mail) y los eventos de cuota del cronograma. Los pagos se siguen
-cargando desde la ficha de la póliza. Ojo en opciones._leer: el tipo se compara con type() (bool no es int).
+AVISOS DE CUOTA POR PÓLIZA (2026-12-10, usuario; reemplaza la opción global avisar_cuotas del 2026-11-04): columna
+polizas.avisar_cuotas (0/1, apagada por defecto), la CAMPANITA de la tarjeta Cuotas de la ficha (POST
+/api/polizas/{id}/avisar-cuotas {activo}; historial avisos_cuotas_on/off; no en una anulada). Prendida en una póliza:
+sus cuotas aparecen en alertas (y su renglón en el mail) y en el cronograma; apagada, en ninguno. La renovación copia
+la campanita de la anterior. Ya no está en Opciones > Avisos (sí sigue el ritmo aviso_cuota/urgente_cuota, que vale
+para las pólizas con la campanita prendida). opciones.migrar: una base con la opción global PRENDIDA prende la
+campanita de todas las no anuladas; la clave vieja se borra. Los pagos se cargan desde la ficha como siempre.
+
+COBERTURA POR VEHÍCULO EN LA FLOTA (2026-12-10, usuario): cada vehículo de una flota puede tener su propia cobertura
+(riesgo total, terceros completo…): columna flota_vehiculos.cobertura (de la pertenencia; '' = la de la póliza de la
+flota). Se carga al vincular o dar de alta en la flota, y se cambia con el botón "Cobertura" de cada renglón de la ficha
+de la flota (PUT /api/flotas/{id}/vehiculos/{vid}/cobertura; historial de la flota "cobertura_vehiculo"). _SQL_COBERTURAS
+trae la cobertura efectiva (la propia o la de la póliza): la muestran "asegurado por" (vehículo y listas) y "Vehículos
+cubiertos" de la póliza. Como es de la pertenencia, sigue valiendo al renovar la póliza de la flota.
+
+NOTAS EN CADA FICHA (2026-12-10, usuario): cliente, vehículo, flota, póliza y compañía tienen un recuadro "Notas"
+propio (tarjetaNotas en app.js, con botón Editar) debajo de Datos; el documento, un bloque Notas en su detalle. Las
+notas respetan los renglones (clase .notas, white-space: pre-line) y las tablas de clientes, vehículos, pólizas y
+compañías suman una columna Notas solo si alguno de la lista tiene. Los vehículos tienen notas desde entonces
+(columna vehiculos.notas por _agregar_columnas, en el editor del vehículo).
 
 PERSONAS ASEGURADAS (2026-11-04, usuario): una póliza PERSONAL (tipo personal, sin bien) lleva un cuadro con la lista
 de personas que asegura y un renglón de carga abajo. Tabla poliza_asegurados: cliente_id (el titular u otro cliente)
