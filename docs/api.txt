@@ -157,9 +157,10 @@ PUT    /api/polizas/{id}       {campos}      [U] -> Póliza   (400 si está anul
 POST   /api/polizas/{id}/renovar   {numero (obligatorio) y lo que cambie}   [U] -> Póliza NUEVA
          Cubre lo mismo; por defecto desde = hasta anterior, mismo plazo, misma compañía/cobertura/zona/medio/cuotas/
          frecuencia; asegurado = dueño actual. 400 si la anterior está anulada o ya fue renovada.
-POST   /api/polizas/{id}/avisar-cuotas  {activo: true|false}  [U] -> Póliza   la campanita: avisos de vencimiento de
-                                    cuota de ESTA póliza (alertas, mail y cronograma). Apagada al crear; la renovación
-                                    la copia. 400 en una anulada.
+POST   /api/polizas/{id}/avisar-cuotas  {activo: true|false, modo: todas|ultima}  [U] -> Póliza   la campanita:
+                                    avisos de vencimiento de cuota de ESTA póliza (alertas, mail y cronograma). Viene
+                                    uno o los dos. modo "ultima" = solo avisa la última cuota del plan. Apagada y
+                                    "todas" al crear; la renovación copia los dos. 400 en una anulada.
 POST   /api/polizas/{id}/anular    {motivo (obligatorio)}   [U] -> Póliza
 POST   /api/polizas/{id}/desanular                          [A] -> Póliza   (revalida la superposición)
 DELETE /api/polizas/{id}                                    [A] -> {ok: true}   (400 si tiene pagos o renovación)

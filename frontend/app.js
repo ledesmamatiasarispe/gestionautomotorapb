@@ -466,7 +466,7 @@ const ACCIONES = {
   renovada: 'Renovada', anulacion: 'Anulación', pago: 'Pago de cuota', pago_eliminado: 'Pago eliminado',
   adjunto: 'Póliza adjunta', adjunto_baja: 'Baja de adjunto', adjunto_eliminado: 'Adjunto eliminado',
   renovado: 'Renovado', migracion: 'Migración automática',
-  cobertura_vehiculo: 'Cobertura de un vehículo', avisos_cuotas_on: 'Avisos de cuota prendidos', avisos_cuotas_off: 'Avisos de cuota apagados',
+  cobertura_vehiculo: 'Cobertura de un vehículo', avisos_cuotas_modo: 'Modo de aviso de cuotas', avisos_cuotas_on: 'Avisos de cuota prendidos', avisos_cuotas_off: 'Avisos de cuota apagados',
 };
 
 // ── utilidades de las pantallas ──
@@ -1144,6 +1144,7 @@ const botonCampana = p => `<button class="chico campana${p.avisar_cuotas ? ' pre
   onclick="hacer('/api/polizas/${p.id}/avisar-cuotas', { datos: { activo: ${!p.avisar_cuotas} }, listo: '${p.avisar_cuotas ? 'Avisos de cuota apagados.' : 'Avisos de cuota prendidos.'}' })"><span aria-hidden="true">${p.avisar_cuotas ? '🔔' : '🔕'}</span> Avisos de cuota: ${p.avisar_cuotas ? 'prendidos' : 'apagados'}</button>`;
 async function fichaPoliza(id) {
   const p = S.actual = await api('/api/polizas/' + id);
+  const soloUltima = !p.anulada && p.avisar_cuotas && p.modo_aviso_cuotas === 'ultima';   // solo aviso: no se cargan pagos
   const frec = FRECUENCIAS.find(([k]) => k === p.frecuencia_refacturacion);
   const idx = p.cadena.findIndex(x => x.id === p.id);
   $('#vista').innerHTML = `
@@ -1162,12 +1163,22 @@ async function fichaPoliza(id) {
       ['Vencimiento de la cuota 1', fecha(p.primer_vencimiento)]])}${auditoria(p)}</div>
     ${tarjetaNotas('po-notas', p.notas, p.anulada ? '' : 'modalPoliza(S.actual)')}
     <div class="grilla">
-      <div class="tarjeta" id="po-cuotas">${titulo('Cuotas', (p.anulada ? '' : botonCampana(p)) + (!p.anulada && p.proxima_cuota != null ? '<button class="chico primario" onclick="modalPago(S.actual)">Registrar pago</button>' : ''))}
-        ${p.anulada ? '' : `<p class="sutil chico" id="po-avisos-cuota">${p.avisar_cuotas ? 'Avisos de cuota <b>prendidos</b>: sus vencimientos aparecen en Alertas, en el mail y en el Cronograma.'
-          : 'Avisos de cuota <b>apagados</b>: sus vencimientos no aparecen en Alertas, ni en el mail ni en el Cronograma. Se prenden con la campanita.'}</p>`}
-        <p class="numero-mediano">${esc(p.cuota_texto) || nada}</p>
-        ${p.vencimiento_cuota ? `<p>Próximo vencimiento: <b>${fecha(p.vencimiento_cuota)}</b></p>` : ''}
-        ${p.pagos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Cuota</th><th>Pagada el</th><th>Vencía</th><th>Próximo venc.</th><th>Notas</th><th>Cargó</th></tr></thead><tbody>
+      <div class="tarjeta" id="po-cuotas">${titulo('Cuotas', (p.anulada ? '' : botonCampana(p)) + (!p.anulada && !soloUltima && p.proxima_cuota != null ? '<button class="chico primario" onclick="modalPago(S.actual)">Registrar pago</button>' : ''))}
+        ${p.anulada ? '' : `<div id="po-avisos-cuota">${p.avisar_cuotas ? `<label class="modo-aviso">Avisar
+            <select id="po-modo-aviso" onchange="hacer('/api/polizas/${p.id}/avisar-cuotas', { datos: { modo: this.value }, listo: 'Modo de aviso guardado.' })">
+              <option value="todas" ${p.modo_aviso_cuotas === 'todas' ? 'selected' : ''}>todas las cuotas</option>
+              <option value="ultima" ${p.modo_aviso_cuotas === 'ultima' ? 'selected' : ''}>solo la última cuota (para avisarle al cliente)</option>
+            </select></label>
+          <p class="sutil chico">${p.modo_aviso_cuotas === 'ultima'
+            ? 'Solo un aviso, <b>sin cargar pagos</b>: cuando se acerca la <b>última cuota</b> del plan aparece en Alertas, en el mail y en el Cronograma, para avisarle al cliente que termina.'
+            : 'El vencimiento de <b>cada cuota</b> aparece en Alertas, en el mail y en el Cronograma.'}</p>`
+          : '<p class="sutil chico">Avisos de cuota <b>apagados</b>: sus vencimientos no aparecen en Alertas, ni en el mail ni en el Cronograma. Se prenden con la campanita.</p>'}</div>`}
+        ${soloUltima ? `<p class="numero-mediano">Plan de ${miles(p.cantidad_cuotas)} cuota${p.cantidad_cuotas === 1 ? '' : 's'}</p>
+          ${p.vencimiento_ultima_cuota ? `<p>La última vence el <b>${fecha(p.vencimiento_ultima_cuota)}</b>.</p>`
+            : '<p class="aviso-rojo recuadro">No se puede calcular la última cuota: faltan el <b>vencimiento de la cuota 1</b> o la <b>refacturación</b>. Se cargan con <b>Editar</b>.</p>'}`
+        : `<p class="numero-mediano">${esc(p.cuota_texto) || nada}</p>
+        ${p.vencimiento_cuota ? `<p>Próximo vencimiento: <b>${fecha(p.vencimiento_cuota)}</b></p>` : ''}`}
+        ${soloUltima && !p.pagos.length ? '' : p.pagos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Cuota</th><th>Pagada el</th><th>Vencía</th><th>Próximo venc.</th><th>Notas</th><th>Cargó</th></tr></thead><tbody>
           ${p.pagos.map(x => `<tr><td><b>${x.numero_cuota} de ${p.cantidad_cuotas}</b></td><td>${fecha(x.fecha_pago)}</td><td>${fecha(x.vencimiento_pagado)}</td>
             <td>${fecha(x.nuevo_vencimiento)}</td><td>${nota(x.notas)}</td><td class="sutil chico">${esc(x.creado_por)}</td></tr>`).join('')}</tbody></table></div>
           ${soloAdmin(`<button class="chico peligro" onclick="hacer('/api/polizas/${p.id}/pagos/ultimo', { metodo: 'DELETE', pregunta: '¿Borrar el último pago? Es para corregir uno cargado por error; queda en el historial.', listo: 'Último pago borrado.' })">Borrar el último pago</button>`)}`
@@ -1277,7 +1288,7 @@ function filaAlerta(a) {
   const enlaces = [a.vehiculo_id && a.dominio ? enlaceVehiculo(a.vehiculo_id, a.dominio) : '', a.cliente_id ? enlaceCliente(a.cliente_id, a.cliente) : '']
     .filter(Boolean).join(' · ');
   const accion = {
-    cuota: `<button class="chico primario" onclick="pagarDesdeAlerta(${Number(a.poliza_id)})">Cargar pago</button>`,
+    cuota: a.solo_aviso ? '' : `<button class="chico primario" onclick="pagarDesdeAlerta(${Number(a.poliza_id)})">Cargar pago</button>`,
     vigencia: `<button class="chico primario" onclick="renovarDesdeAlerta(${Number(a.poliza_id)})">Renovar</button>`,
     documentacion: `<button class="chico primario" onclick="renovarDocumento(${Number(a.documento_id)})">Renovar documento</button>`,
     sin_seguro: `<button class="chico" onclick="modalPoliza(null, { vehiculo_id: ${Number(a.vehiculo_id)}, volver: aqui() })">Nueva póliza</button>`,
@@ -1645,7 +1656,7 @@ const formSeccion = (id, cuerpo, boton) => `<form id="${id}">${cuerpo}<p class="
 // el ritmo de las alertas: un par aviso_<tipo> / urgente_<tipo> por tipo (las claves de la API)
 const RITMOS = [
   ['vigencia', 'Fin de vigencia', 'N define también cuándo una póliza pasa a "por vencer".'],
-  ['cuota', 'Cuota / refacturación', 'Solo para las pólizas con la campanita prendida (tarjeta Cuotas de su ficha). Una cuota vencida sin pagar sigue avisando hasta que se carga el pago.'],
+  ['cuota', 'Cuota / refacturación', 'Solo para las pólizas con la campanita prendida (tarjeta Cuotas de su ficha): todas sus cuotas o solo la última, según el modo elegido ahí. Una cuota vencida sin pagar sigue avisando hasta que se carga el pago.'],
   ['documentacion', 'Documentación', 'N define también cuándo un documento pasa a "por vencer".'],
 ];
 /** El aviso de que la contraseña SMTP cargada no se puede leer (falta o cambió la clave de data/): tal cual lo manda el servidor. */

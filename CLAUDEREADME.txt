@@ -651,7 +651,16 @@ AVISOS DE CUOTA POR PÓLIZA (2026-12-10, usuario; reemplaza la opción global av
 polizas.avisar_cuotas (0/1, apagada por defecto), la CAMPANITA de la tarjeta Cuotas de la ficha (POST
 /api/polizas/{id}/avisar-cuotas {activo}; historial avisos_cuotas_on/off; no en una anulada). Prendida en una póliza:
 sus cuotas aparecen en alertas (y su renglón en el mail) y en el cronograma; apagada, en ninguno. La renovación copia
-la campanita de la anterior. Ya no está en Opciones > Avisos (sí sigue el ritmo aviso_cuota/urgente_cuota, que vale
+la campanita de la anterior.
+  MODO (2026-12-10, usuario): polizas.modo_aviso_cuotas 'todas' (de siempre: cada cuota, se sigue con los pagos) |
+  'ultima' = SOLO UN AVISO, SIN PAGOS (usuario: "no pide cargar pago, es solo alerta"): la fecha sale del plan,
+  polizas.vencimiento_ultima_cuota(p) = cuota 1 + refacturación × (cantidad − 1) (una sola cuota: la cuota 1; varias sin
+  refacturación o sin cuota 1: None, no avisa y la ficha pide cargarlos). alertas.alerta_ultima_cuota: aparece N días
+  antes, se va pasado el día (no hay pago que la cierre), solo_aviso=true (sin botón "Cargar pago"); el cronograma
+  pone un solo evento. En ese modo la ficha no muestra "Registrar pago" ni "cuota n de N" sino el plan y la fecha de
+  la última. polizas.avisa_cada_cuota / avisa_ultima_cuota deciden qué modo corre. Se elige con el
+  selector que aparece junto a la campanita prendida (mismo POST, {modo}; historial avisos_cuotas_modo). La
+  renovación copia el modo. Ya no está en Opciones > Avisos (sí sigue el ritmo aviso_cuota/urgente_cuota, que vale
 para las pólizas con la campanita prendida). opciones.migrar: una base con la opción global PRENDIDA prende la
 campanita de todas las no anuladas; la clave vieja se borra. Los pagos se cargan desde la ficha como siempre.
 

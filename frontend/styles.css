@@ -55,6 +55,8 @@ button:hover { border-color: var(--azul); }
 button.primario { background: var(--azul); border-color: var(--azul); color: #fff; font-weight: 600; }
 button.peligro { color: var(--rojo); border-color: #e8b4ae; }
 button.chico { padding: .2rem .55rem; font-size: .85rem; }
+label.modo-aviso { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .4rem; margin: .4rem 0 0; color: var(--texto); font-size: .95rem; }
+.modo-aviso select { width: auto; max-width: 100%; }
 button.campana.prendida { background: #fff4d6; border-color: #e0a800; color: #6b4e00; font-weight: 600; }
 button:disabled { opacity: .5; cursor: default; }
 .botones { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }

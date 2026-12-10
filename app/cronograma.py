@@ -62,7 +62,12 @@ def _eventos(c, desde: str, hasta: str) -> list[dict]:
         if desde <= p["vigencia_hasta"] <= hasta:
             ev.append(_evento("vigencia", p["vigencia_hasta"], f"Fin de vigencia: {_quien(p)}", "poliza", p["id"],
                               **_de_poliza(p)))
-        if p["avisar_cuotas"] and p["proxima_cuota"] and p["vencimiento_cuota"]:   # la campanita (opciones.py)
+        ultima = p["vencimiento_ultima_cuota"]
+        if polizas.avisa_ultima_cuota(p) and ultima and desde <= ultima <= hasta:   # solo un aviso, sin pagos
+            ev.append(_evento("cuota", ultima, f"Última cuota ({p['cantidad_cuotas']} de {p['cantidad_cuotas']}), avisarle al "
+                              f"cliente: {_quien(p)}", "poliza", p["id"], numero_cuota=p["cantidad_cuotas"], solo_aviso=True,
+                              **_de_poliza(p)))
+        if polizas.avisa_cada_cuota(p) and p["proxima_cuota"] and p["vencimiento_cuota"]:   # la campanita (opciones.py)
             for n, fecha, estimada in proyectar_cuotas(p["proxima_cuota"], p["cantidad_cuotas"], p["vencimiento_cuota"],
                                                        polizas.FRECUENCIAS[p["frecuencia_refacturacion"]],
                                                        p["vigencia_hasta"], hasta):
@@ -73,7 +78,7 @@ def _eventos(c, desde: str, hasta: str) -> list[dict]:
     pagos = c.execute("SELECT * FROM poliza_pagos WHERE vencimiento_pagado BETWEEN ? AND ?", (desde, hasta)).fetchall()
     for pago in pagos:
         p = por_id.get(pago["poliza_id"])
-        if p and p["avisar_cuotas"]:
+        if p and polizas.avisa_cada_cuota(p):
             ev.append(_evento("cuota", pago["vencimiento_pagado"], f"Cuota {pago['numero_cuota']} de {p['cantidad_cuotas']} "
                               f"(pagada el {polizas._dmy(pago['fecha_pago'])}): {_quien(p)}", "poliza", p["id"], pagada=True,
                               fecha_pago=pago["fecha_pago"], numero_cuota=pago["numero_cuota"], **_de_poliza(p)))

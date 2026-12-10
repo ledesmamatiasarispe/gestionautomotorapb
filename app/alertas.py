@@ -98,6 +98,25 @@ def alerta_cuota(p: dict, hoy: str, aparece: int, urgente: int) -> dict | None:
                    numero_cuota=p["proxima_cuota"])
 
 
+def alerta_ultima_cuota(p: dict, hoy: str, aparece: int, urgente: int) -> dict | None:
+    """Modo "solo la última cuota": un aviso, sin pagos. Aparece N días antes de la fecha de la última cuota del plan
+    y se va pasado ese día (no hay pago que lo cierre). solo_aviso: la pantalla no ofrece cargar pago."""
+    fecha = p["vencimiento_ultima_cuota"]
+    if p["anulada"] or not fecha:
+        return None
+    dias = _dias(fecha, hoy)
+    if dias > aparece or dias < 0:
+        return None
+    que = "refacturación" if p["frecuencia_refacturacion"] != "ninguna" else "cuota"
+    texto = (f"Última {que} (cuota {p['cantidad_cuotas']} de {p['cantidad_cuotas']}) de la póliza {p['numero']} de "
+             f"{p['compania']} ({polizas.que_cubre(p)}, {p['cliente']}): vence el {_dmy(fecha)} ({_cuando(dias)}). "
+             "Avisarle al cliente que termina el plan de pagos.")
+    return _alerta("cuota", fecha, dias, _nivel(dias, urgente, False), "poliza", p["id"], texto,
+                   poliza_id=p["id"], vehiculo_id=p["vehiculo_id"], flota_id=p["flota_id"], cliente_id=p["cliente_id"],
+                   dominio=p["dominio"], cliente=p["cliente"], aviso=aparece, urgente_desde=urgente,
+                   numero_cuota=p["cantidad_cuotas"], solo_aviso=True)
+
+
 def alerta_documento(d: dict, hoy: str, aparece: int, urgente: int) -> dict | None:
     """d: un documento actual de documentacion._listar."""
     if not d["activo"] or d["renovado_por_id"]:
@@ -157,8 +176,10 @@ def _calcular(c, hoy: str, extra: int = 0) -> list[dict]:
     alertas = []
     for p in pols:
         alertas.append(alerta_vigencia(p, hoy, *ritmo["vigencia"], sucedida=_sucedida(p, coberturas, pols)))
-        if p["avisar_cuotas"]:   # la campanita de cada póliza, apagada por defecto (opciones.py)
+        if polizas.avisa_cada_cuota(p):   # la campanita, modo "todas" (opciones.py)
             alertas.append(alerta_cuota(p, hoy, *ritmo["cuota"]))
+        elif polizas.avisa_ultima_cuota(p):   # modo "ultima": solo un aviso, sin pagos
+            alertas.append(alerta_ultima_cuota(p, hoy, *ritmo["cuota"]))
     for d in documentacion._listar(c, "d.activo = 1 AND coalesce(v.activo, cl.activo) = 1 AND NOT EXISTS "
                                       "(SELECT 1 FROM documentos r WHERE r.renueva_a_id = d.id)", hoy=hoy):
         alertas.append(alerta_documento(d, hoy, *ritmo["documentacion"]))

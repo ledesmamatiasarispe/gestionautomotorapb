@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS polizas (
     modelo                   TEXT    NOT NULL DEFAULT '',
     domicilio                TEXT    NOT NULL DEFAULT '',   -- del hogar o del consorcio
     avisar_cuotas            INTEGER NOT NULL DEFAULT 0 CHECK (avisar_cuotas IN (0, 1)),   -- campanita de la ficha
+    modo_aviso_cuotas        TEXT    NOT NULL DEFAULT 'todas' CHECK (modo_aviso_cuotas IN ('todas', 'ultima')),
     {_AUD},
     UNIQUE (compania_id, numero),
     CHECK (vehiculo_id IS NULL OR flota_id IS NULL),
@@ -405,7 +406,8 @@ def _agregar_columnas(c: sqlite3.Connection) -> None:
                                  ("polizas", "domicilio", "TEXT NOT NULL DEFAULT ''"),
                                  ("vehiculos", "notas", "TEXT NOT NULL DEFAULT ''"),
                                  ("polizas", "avisar_cuotas", "INTEGER NOT NULL DEFAULT 0 CHECK (avisar_cuotas IN (0, 1))"),
-                                 ("flota_vehiculos", "cobertura", "TEXT NOT NULL DEFAULT ''")):
+                                 ("flota_vehiculos", "cobertura", "TEXT NOT NULL DEFAULT ''"),
+                                 ("polizas", "modo_aviso_cuotas", "TEXT NOT NULL DEFAULT 'todas' CHECK (modo_aviso_cuotas IN ('todas', 'ultima'))")):
         if columna not in {r[1] for r in c.execute(f"PRAGMA table_info({tabla})")}:
             c.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")
 

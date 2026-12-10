@@ -205,6 +205,7 @@ def _completar(r, hoy: str, dias: int) -> dict:
     p["estado"] = _estado(p, hoy, dias)
     p["tipo"] = tipo(p)
     p["dias_para_vencer"] = (date.fromisoformat(p["vigencia_hasta"]) - date.fromisoformat(hoy)).days
+    p["vencimiento_ultima_cuota"] = vencimiento_ultima_cuota(p)
     total, pagadas = p["cantidad_cuotas"], p["cuotas_pagadas"]
     if p["anulada"] or pagadas >= total:
         p["proxima_cuota"], p["vencimiento_cuota"] = None, None
@@ -420,7 +421,8 @@ def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
                                                      _fecha(base["vigencia_desde"], "la vigencia desde"))
         d = _validar(c, base)
         _exigir_sin_superposicion(c, d)
-        nuevo = _insertar(c, usuario, "polizas", {**d, "renueva_a_id": poliza_id, "avisar_cuotas": ant["avisar_cuotas"]}, "poliza")
+        nuevo = _insertar(c, usuario, "polizas", {**d, "renueva_a_id": poliza_id, "avisar_cuotas": ant["avisar_cuotas"],
+                                                  "modo_aviso_cuotas": ant["modo_aviso_cuotas"]}, "poliza")
         for a in c.execute("SELECT cliente_id, nombre, documento FROM poliza_asegurados WHERE poliza_id=? ORDER BY id",
                            (poliza_id,)).fetchall():   # la renovación asegura a las mismas personas
             _insertar(c, usuario, "poliza_asegurados", {**dict(a), "poliza_id": nuevo}, "poliza", "asegurado_alta", nuevo)
@@ -428,15 +430,48 @@ def renovar(usuario: dict, poliza_id: int, **datos) -> dict:
         return _poliza(c, nuevo)
 
 
-def avisar_cuotas(usuario: dict, poliza_id: int, *, activo) -> dict:
+MODOS_AVISO_CUOTAS = {"todas": "todas las cuotas", "ultima": "solo la última cuota"}
+
+
+def avisa_cada_cuota(p: dict) -> bool:
+    """Modo "todas" (el de siempre): cada cuota avisa y se sigue con los pagos cargados."""
+    return bool(p["avisar_cuotas"]) and p["modo_aviso_cuotas"] != "ultima"
+
+
+def avisa_ultima_cuota(p: dict) -> bool:
+    """Modo "ultima": SOLO UN AVISO, sin cargar pagos: la fecha de la última cuota sale del plan (vencimiento_ultima_cuota),
+    para avisarle al cliente que termina."""
+    return bool(p["avisar_cuotas"]) and p["modo_aviso_cuotas"] == "ultima"
+
+
+def vencimiento_ultima_cuota(p: dict) -> str | None:
+    """La fecha de la última cuota según el plan, sin mirar los pagos: vencimiento de la cuota 1 + refacturación ×
+    (cantidad de cuotas − 1). None si falta el vencimiento de la cuota 1, o si hay varias cuotas y no hay refacturación."""
+    if not p["primer_vencimiento"]:
+        return None
+    if p["cantidad_cuotas"] == 1:
+        return p["primer_vencimiento"]
+    meses = FRECUENCIAS[p["frecuencia_refacturacion"]]
+    return _sumar_meses(p["primer_vencimiento"], meses * (p["cantidad_cuotas"] - 1)) if meses else None
+
+
+def avisar_cuotas(usuario: dict, poliza_id: int, *, activo=None, modo=None) -> dict:
     """La campanita de la tarjeta Cuotas: prende o apaga los avisos de vencimiento de cuota de ESTA póliza (alertas,
-    mail y cronograma; opciones.py). La renovación la hereda."""
-    if activo not in (True, False):
+    mail y cronograma; opciones.py) y elige el modo: todas las cuotas o solo la última. Lo que no viene no se toca.
+    La renovación hereda las dos cosas."""
+    if activo is None and modo is None:
+        raise ErrorDeNegocio("Falta qué cambiar: prender/apagar los avisos de cuota o el modo.")
+    if activo is not None and activo not in (True, False):
         raise ErrorDeNegocio("Los avisos de cuota se prenden (true) o se apagan (false).")
+    if modo is not None:
+        _opcion(modo, list(MODOS_AVISO_CUOTAS), "el modo de aviso de cuotas")
     with transaccion() as c:
         _editable(c, poliza_id)
-        _actualizar(c, usuario, "polizas", poliza_id, {"avisar_cuotas": int(activo)}, "poliza",
-                    "avisos_cuotas_on" if activo else "avisos_cuotas_off")
+        if activo is not None:
+            _actualizar(c, usuario, "polizas", poliza_id, {"avisar_cuotas": int(activo)}, "poliza",
+                        "avisos_cuotas_on" if activo else "avisos_cuotas_off")
+        if modo is not None:
+            _actualizar(c, usuario, "polizas", poliza_id, {"modo_aviso_cuotas": modo}, "poliza", "avisos_cuotas_modo")
         return _poliza(c, poliza_id)
 
 

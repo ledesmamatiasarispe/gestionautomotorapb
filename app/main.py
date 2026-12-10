@@ -391,7 +391,7 @@ def renovar_poliza(poliza_id: int, body: dict = Body(default={}), u: dict = Usua
 
 @app.post("/api/polizas/{poliza_id}/avisar-cuotas")
 def avisar_cuotas_poliza(poliza_id: int, body: dict = Body(...), u: dict = Usuario):
-    return polizas.avisar_cuotas(u, poliza_id, activo=body.get("activo"))
+    return polizas.avisar_cuotas(u, poliza_id, activo=body.get("activo"), modo=body.get("modo"))
 
 
 @app.post("/api/polizas/{poliza_id}/anular")
