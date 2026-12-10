@@ -447,8 +447,11 @@ const ESTADOS_POLIZA = {
   vigente: ['Vigente', 'verde'], por_vencer: ['Por vencer', 'ambar'], a_iniciar: ['A iniciar', 'azul'],
   vencida: ['Vencida', 'rojo'], renovada: ['Renovada', ''], anulada: ['Anulada', 'rojo'],
 };
-const FRECUENCIAS = [['ninguna', 'Sin refacturación'], ['mensual', 'Mensual'], ['bimestral', 'Bimestral'], ['trimestral', 'Trimestral'],
-  ['cuatrimestral', 'Cuatrimestral'], ['semestral', 'Semestral'], ['anual', 'Anual']];
+// refacturación = cada cuántos meses se vuelve a facturar (pasarle la cuponera al cliente); la mensual es automática
+const FRECUENCIAS = [['mensual', 'Mensual (automática)'], ['trimestral', 'Trimestral'], ['cuatrimestral', 'Cuatrimestral'],
+  ['semestral', 'Semestral'], ['anual', 'Anual'], ['ninguna', 'Sin refacturación'], ['bimestral', 'Bimestral']];
+const FRECUENCIAS_ELEGIBLES = ['mensual', 'trimestral', 'cuatrimestral', 'semestral', 'anual'];   // las otras, solo si ya estaban
+const MESES_FRECUENCIA = { mensual: 1, bimestral: 2, trimestral: 3, cuatrimestral: 4, semestral: 6, anual: 12, ninguna: 0 };
 const POSICIONES = [['frente', 'Frente'], ['lateral_izq', 'Lateral izquierdo'], ['lateral_der', 'Lateral derecho'], ['trasera', 'Trasera']];
 // sugerencias (texto libre: son los valores que usaba el Excel)
 const SUGERENCIAS = {
@@ -1038,8 +1041,9 @@ async function modalPoliza(p, en = {}) {
     ${cInput('vigencia_desde', 'Vigencia desde', val('vigencia_desde'), 'type="date" required')}
     ${cInput('vigencia_hasta', renovar ? 'Vigencia hasta (vacío = mismo plazo que la anterior)' : 'Vigencia hasta (ese día ya no cubre)', val('vigencia_hasta'), 'type="date"' + (renovar ? '' : ' required'))}
     ${cInput('medio_pago', 'Medio de pago', val('medio_pago'), 'list="dl-medio"')}${lista('dl-medio', SUGERENCIAS.medio_pago)}
-    ${cInput('cantidad_cuotas', 'Plan de pagos (cantidad de cuotas)', val('cantidad_cuotas') || 1, 'inputmode="numeric"')}
-    ${cSelect('frecuencia_refacturacion', 'Refacturación', FRECUENCIAS, val('frecuencia_refacturacion') || 'ninguna', null)}
+    ${cInput('cantidad_cuotas', 'Cuotas por refacturación (en cuántas veces se paga: trimestral en 3 = una por mes; en 1 = todo junto)', val('cantidad_cuotas') || 1, 'inputmode="numeric"')}
+    ${cSelect('frecuencia_refacturacion', 'Refacturación (cada cuánto se vuelve a facturar)', FRECUENCIAS.filter(([k]) => FRECUENCIAS_ELEGIBLES.includes(k) || k === val('frecuencia_refacturacion')),
+      val('frecuencia_refacturacion') || 'mensual', null)}
     ${cInput('primer_vencimiento', 'Vencimiento de la cuota 1', val('primer_vencimiento'), 'type="date"')}
     ${cArea('notas', 'Notas', val('notas'))}`,
   async (d, form) => {
@@ -1112,11 +1116,11 @@ function modalAnular(p) {
  *  proximo_vencimiento_sugerido (lo calcula el servidor), se precarga en el campo, que sigue siendo editable.
  *  { volver: ruta }: al guardar se redibuja esa pantalla (Alertas, Inicio) en vez de la ficha de la póliza. */
 function modalPago(p, { volver } = {}) {
-  const ultima = p.proxima_cuota === p.cantidad_cuotas;
+  const ultima = p.proxima_cuota === p.total_cuotas;
   const frec = FRECUENCIAS.find(([k]) => k === p.frecuencia_refacturacion);
   const sugerido = p.proximo_vencimiento_sugerido || '';
   const conFrecuencia = p.frecuencia_refacturacion && p.frecuencia_refacturacion !== 'ninguna';
-  formModal('f-pago', `Registrar pago · cuota ${p.proxima_cuota} de ${p.cantidad_cuotas}`, `
+  formModal('f-pago', `Registrar pago · ${esc(p.cuota_texto)}`, `
     ${cInput('fecha_pago', 'Fecha de pago', hoyISO(), 'type="date" required')}
     ${ultima ? '<p class="ancho sutil">Es la última cuota: no hay próximo vencimiento.</p>'
       : cInput('nuevo_vencimiento', `Vencimiento de la cuota ${p.proxima_cuota + 1}`, sugerido, 'type="date"')
@@ -1142,6 +1146,25 @@ async function subirAdjuntoPoliza(polizaId, input) {
 const botonCampana = p => `<button class="chico campana${p.avisar_cuotas ? ' prendida' : ''}" id="po-campana" aria-pressed="${p.avisar_cuotas ? 'true' : 'false'}"
   title="${p.avisar_cuotas ? 'Apagar' : 'Prender'} los avisos de vencimiento de cuota de esta póliza"
   onclick="hacer('/api/polizas/${p.id}/avisar-cuotas', { datos: { activo: ${!p.avisar_cuotas} }, listo: '${p.avisar_cuotas ? 'Avisos de cuota apagados.' : 'Avisos de cuota prendidos.'}' })"><span aria-hidden="true">${p.avisar_cuotas ? '🔔' : '🔕'}</span> Avisos de cuota: ${p.avisar_cuotas ? 'prendidos' : 'apagados'}</button>`;
+/** "3 cuotas por refacturación, una por mes · 12 en la vigencia" (o, con el criterio viejo, "6 cuotas"). */
+function planDePagos(p) {
+  const n = p.cantidad_cuotas, s = n === 1 ? '' : 's';
+  if (!p.cuotas_por_periodo) return `${miles(n)} cuota${s}`;
+  const cada = p.espaciado_cuotas === 1 ? 'una por mes' : `una cada ${p.espaciado_cuotas} meses`;
+  return `${miles(n)} cuota${s} por refacturación (${n === 1 ? (p.espaciado_cuotas === 1 ? 'una por mes' : 'todo junto') : cada}) · ${miles(p.total_cuotas)} en la vigencia`;
+}
+/** Modo "solo la refacturación": cuándo toca refacturar (las fechas las calcula el servidor desde la cuota 1). */
+function textoRefacturacion(p, frec) {
+  const meses = MESES_FRECUENCIA[p.frecuencia_refacturacion];
+  if (meses < 2) return `<p class="numero-mediano">${esc(frec ? frec[1] : p.frecuencia_refacturacion)}</p>
+    <p>${p.frecuencia_refacturacion === 'mensual' ? 'La refacturación mensual es automática: no hace falta avisar.' : 'Sin refacturación: no hay nada que avisar.'}
+      Para que avise, elegí otra refacturación con <b>Editar</b>.</p>`;
+  const despues = p.refacturaciones.filter(f => f > p.proxima_refacturacion);
+  return `<p class="numero-mediano">Refacturación ${esc(frec ? frec[1].toLowerCase() : p.frecuencia_refacturacion)}</p>
+    <p class="sutil chico">Cada ${meses} meses hay que pasarle al cliente la cuponera del período siguiente. Se cuenta desde ${p.primer_vencimiento ? 'la cuota 1' : 'el inicio de la vigencia'} (${fecha(p.primer_vencimiento || p.vigencia_desde)}).</p>
+    ${p.proxima_refacturacion ? `<p>Próxima refacturación: <b>${fecha(p.proxima_refacturacion)}</b>${despues.length ? `<br><span class="sutil chico">Después: ${despues.map(fecha).join(', ')}</span>` : ''}</p>`
+      : '<p>No quedan refacturaciones antes del fin de la vigencia: lo que sigue es renovar.</p>'}`;
+}
 async function fichaPoliza(id) {
   const p = S.actual = await api('/api/polizas/' + id);
   const soloUltima = !p.anulada && p.avisar_cuotas && p.modo_aviso_cuotas === 'ultima';   // solo aviso: no se cargan pagos
@@ -1159,27 +1182,25 @@ async function fichaPoliza(id) {
     <div class="tarjeta" id="po-datos"><h3>Datos</h3>${datos([['Compañía', `<a onclick="irA('companias/${p.compania_id}')">${esc(p.compania)}</a>`], ['Número', `<b>${esc(p.numero)}</b>`],
       [p.tipo === 'personal' ? 'Titular' : 'Asegurado', enlaceCliente(p.cliente_id, p.cliente)], ['Cubre', cubre(p)], ...(BIENES[p.tipo]?.datos ?? []).map(([k, t]) => [t, esc(p[k])]), ['Cobertura', esc(p.cobertura)], ['Zona de riesgo', esc(p.zona_riesgo)],
       ['Vigencia desde', fecha(p.vigencia_desde)], ['Vigencia hasta', fecha(p.vigencia_hasta)], ['Medio de pago', esc(p.medio_pago)],
-      ['Plan de pagos', `${miles(p.cantidad_cuotas)} cuota${p.cantidad_cuotas === 1 ? '' : 's'}`], ['Refacturación', esc(frec ? frec[1] : p.frecuencia_refacturacion)],
+      ['Plan de pagos', planDePagos(p)], ['Refacturación', esc(frec ? frec[1] : p.frecuencia_refacturacion)],
       ['Vencimiento de la cuota 1', fecha(p.primer_vencimiento)]])}${auditoria(p)}</div>
     ${tarjetaNotas('po-notas', p.notas, p.anulada ? '' : 'modalPoliza(S.actual)')}
     <div class="grilla">
       <div class="tarjeta" id="po-cuotas">${titulo('Cuotas', (p.anulada ? '' : botonCampana(p)) + (!p.anulada && !soloUltima && p.proxima_cuota != null ? '<button class="chico primario" onclick="modalPago(S.actual)">Registrar pago</button>' : ''))}
         ${p.anulada ? '' : `<div id="po-avisos-cuota">${p.avisar_cuotas ? `<label class="modo-aviso">Avisar
             <select id="po-modo-aviso" onchange="hacer('/api/polizas/${p.id}/avisar-cuotas', { datos: { modo: this.value }, listo: 'Modo de aviso guardado.' })">
-              <option value="todas" ${p.modo_aviso_cuotas === 'todas' ? 'selected' : ''}>todas las cuotas</option>
-              <option value="ultima" ${p.modo_aviso_cuotas === 'ultima' ? 'selected' : ''}>solo la última cuota (para avisarle al cliente)</option>
+              <option value="todas" ${p.modo_aviso_cuotas === 'todas' ? 'selected' : ''}>todas las cuotas (con pagos)</option>
+              <option value="ultima" ${p.modo_aviso_cuotas === 'ultima' ? 'selected' : ''}>solo la refacturación (sin pagos)</option>
             </select></label>
           <p class="sutil chico">${p.modo_aviso_cuotas === 'ultima'
-            ? 'Solo un aviso, <b>sin cargar pagos</b>: cuando se acerca la <b>última cuota</b> del plan aparece en Alertas, en el mail y en el Cronograma, porque hay que refacturar y avisarle al cliente.'
+            ? 'Solo un aviso, <b>sin cargar pagos</b>: cada vez que hay que <b>refacturar</b> (pasarle al cliente la cuponera del período siguiente) aparece en Alertas, en el mail y en el Cronograma.'
             : 'El vencimiento de <b>cada cuota</b> aparece en Alertas, en el mail y en el Cronograma.'}</p>`
           : '<p class="sutil chico">Avisos de cuota <b>apagados</b>: sus vencimientos no aparecen en Alertas, ni en el mail ni en el Cronograma. Se prenden con la campanita.</p>'}</div>`}
-        ${soloUltima ? `<p class="numero-mediano">Plan de ${miles(p.cantidad_cuotas)} cuota${p.cantidad_cuotas === 1 ? '' : 's'}</p>
-          ${p.vencimiento_ultima_cuota ? `<p>La última vence el <b>${fecha(p.vencimiento_ultima_cuota)}</b>: ahí hay que refacturar.${p.frecuencia_refacturacion === 'ninguna' && p.cantidad_cuotas > 1 ? ' <span class="sutil chico">(cuotas mensuales: no tiene refacturación cargada)</span>' : ''}</p>`
-            : '<p class="aviso-rojo recuadro">No se puede calcular la última cuota: falta el <b>vencimiento de la cuota 1</b>. Se carga con <b>Editar</b>.</p>'}`
+        ${soloUltima ? textoRefacturacion(p, frec)
         : `<p class="numero-mediano">${esc(p.cuota_texto) || nada}</p>
         ${p.vencimiento_cuota ? `<p>Próximo vencimiento: <b>${fecha(p.vencimiento_cuota)}</b></p>` : ''}`}
         ${soloUltima && !p.pagos.length ? '' : p.pagos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Cuota</th><th>Pagada el</th><th>Vencía</th><th>Próximo venc.</th><th>Notas</th><th>Cargó</th></tr></thead><tbody>
-          ${p.pagos.map(x => `<tr><td><b>${x.numero_cuota} de ${p.cantidad_cuotas}</b></td><td>${fecha(x.fecha_pago)}</td><td>${fecha(x.vencimiento_pagado)}</td>
+          ${p.pagos.map(x => `<tr><td><b>${x.numero_cuota} de ${p.total_cuotas}</b></td><td>${fecha(x.fecha_pago)}</td><td>${fecha(x.vencimiento_pagado)}</td>
             <td>${fecha(x.nuevo_vencimiento)}</td><td>${nota(x.notas)}</td><td class="sutil chico">${esc(x.creado_por)}</td></tr>`).join('')}</tbody></table></div>
           ${soloAdmin(`<button class="chico peligro" onclick="hacer('/api/polizas/${p.id}/pagos/ultimo', { metodo: 'DELETE', pregunta: '¿Borrar el último pago? Es para corregir uno cargado por error; queda en el historial.', listo: 'Último pago borrado.' })">Borrar el último pago</button>`)}`
           : '<p class="sutil">Sin pagos registrados.</p>'}</div>

@@ -4,8 +4,8 @@ Eventos:
   vigencia       fin de vigencia (vigencia_hasta) de cada póliza no anulada, renovada o no (estado lo dice).
   cuota          - las ya pagadas, en el vencimiento que saldaron (pagada = true, con su fecha_pago);
                  - la próxima impaga, en su vencimiento real (vencimiento_cuota de la póliza);
-                 - las siguientes, PROYECTADAS con la frecuencia de refacturación de la póliza (estimada = true):
-                   vencimiento real + frecuencia * i, sin pasar de cantidad_cuotas ni llegar a vigencia_hasta.
+                 - las siguientes, PROYECTADAS con el espaciado del plan (polizas.plan_cuotas; estimada = true):
+                   vencimiento real + espaciado * i, sin pasar de total_cuotas ni llegar a vigencia_hasta.
                    Sin frecuencia, o sin un vencimiento real del que partir, no se proyecta (no hay de dónde).
                  Las estimadas son solo para planificar: el vencimiento cierto lo define cada pago al cargarse.
   documentacion  vencimiento de cada documento activo (estado dice si ya se renovó).
@@ -62,24 +62,24 @@ def _eventos(c, desde: str, hasta: str) -> list[dict]:
         if desde <= p["vigencia_hasta"] <= hasta:
             ev.append(_evento("vigencia", p["vigencia_hasta"], f"Fin de vigencia: {_quien(p)}", "poliza", p["id"],
                               **_de_poliza(p)))
-        ultima = p["vencimiento_ultima_cuota"]
-        if polizas.avisa_ultima_cuota(p) and ultima and desde <= ultima <= hasta:   # solo un aviso, sin pagos
-            ev.append(_evento("cuota", ultima, f"Refacturar: última cuota ({p['cantidad_cuotas']} de {p['cantidad_cuotas']}) de "
-                              f"{_quien(p)}", "poliza", p["id"], numero_cuota=p["cantidad_cuotas"], solo_aviso=True,
-                              **_de_poliza(p)))
+        if polizas.avisa_refacturacion(p) and not p["renovada_por_id"]:   # solo un aviso, sin pagos
+            for f in p["refacturaciones"]:
+                if desde <= f <= hasta:
+                    ev.append(_evento("cuota", f, f"Refacturar ({p['frecuencia_refacturacion']}): pasarle la cuponera, {_quien(p)}",
+                                      "poliza", p["id"], solo_aviso=True, **_de_poliza(p)))
         if polizas.avisa_cada_cuota(p) and p["proxima_cuota"] and p["vencimiento_cuota"]:   # la campanita (opciones.py)
-            for n, fecha, estimada in proyectar_cuotas(p["proxima_cuota"], p["cantidad_cuotas"], p["vencimiento_cuota"],
-                                                       polizas.FRECUENCIAS[p["frecuencia_refacturacion"]],
+            for n, fecha, estimada in proyectar_cuotas(p["proxima_cuota"], p["total_cuotas"], p["vencimiento_cuota"],
+                                                       p["espaciado_cuotas"],
                                                        p["vigencia_hasta"], hasta):
                 if desde <= fecha <= hasta:
-                    ev.append(_evento("cuota", fecha, f"Cuota {n} de {p['cantidad_cuotas']}{' (estimada)' if estimada else ''}: "
+                    ev.append(_evento("cuota", fecha, f"{polizas.texto_cuota(p, n).capitalize()}{' (estimada)' if estimada else ''}: "
                                       f"{_quien(p)}", "poliza", p["id"], estimada=estimada, numero_cuota=n, **_de_poliza(p)))
     por_id = {p["id"]: p for p in pols}
     pagos = c.execute("SELECT * FROM poliza_pagos WHERE vencimiento_pagado BETWEEN ? AND ?", (desde, hasta)).fetchall()
     for pago in pagos:
         p = por_id.get(pago["poliza_id"])
         if p and polizas.avisa_cada_cuota(p):
-            ev.append(_evento("cuota", pago["vencimiento_pagado"], f"Cuota {pago['numero_cuota']} de {p['cantidad_cuotas']} "
+            ev.append(_evento("cuota", pago["vencimiento_pagado"], f"{polizas.texto_cuota(p, pago['numero_cuota']).capitalize()} "
                               f"(pagada el {polizas._dmy(pago['fecha_pago'])}): {_quien(p)}", "poliza", p["id"], pagada=True,
                               fecha_pago=pago["fecha_pago"], numero_cuota=pago["numero_cuota"], **_de_poliza(p)))
     for d in documentacion._listar(c, "d.activo = 1 AND d.vencimiento BETWEEN ? AND ?", (desde, hasta)):

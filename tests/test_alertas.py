@@ -58,7 +58,7 @@ def test_cuota():
     assert al.alerta_cuota(pol(**base, vencimiento_cuota="2026-01-09"), HOY, 7, 3) is None          # faltan 8
     a = al.alerta_cuota(pol(**base, vencimiento_cuota="2026-01-08"), HOY, 7, 3)
     assert (a["nivel"], a["dias"], a["numero_cuota"], a["poliza_id"]) == ("proxima", 7, 2, 1)
-    assert a["texto"].startswith("Cuota (cuota 2 de 3)")
+    assert a["texto"].startswith("Cuota: cuota 2 de 3, póliza")
     assert al.alerta_cuota(pol(**base, vencimiento_cuota="2026-01-04"), HOY, 7, 3)["nivel"] == "urgente"   # faltan 3
     assert al.alerta_cuota(pol(**base, vencimiento_cuota="2026-01-05"), HOY, 7, 3)["nivel"] == "proxima"   # faltan 4
     assert al.alerta_cuota(pol(**base, vencimiento_cuota="2026-01-01"), HOY, 7, 3)["nivel"] == "urgente"   # vence hoy
@@ -242,37 +242,38 @@ def test_cuotas_apagadas_de_fabrica_y_se_prenden_con_la_campanita_de_cada_poliza
     assert "anulada" in error(api.post(f"/api/polizas/{otra['id']}/avisar-cuotas", json={"activo": True}))
 
 
-def test_modo_solo_la_ultima_cuota(api):
-    """Modo "ultima": SOLO UN AVISO, sin cargar pagos. La fecha de la última cuota sale del plan (cuota 1 + refacturación
-    × (cantidad − 1)); avisa N días antes y se va pasado ese día. Las anteriores no avisan. La renovación copia el modo."""
-    v = vehiculo(api, "AAA123", cliente(api)["id"])
-    p = ok(poliza(api, "1", desde=dias(-90), hasta=dias(300), vehiculo_id=v["id"], cantidad_cuotas=3,
-                  frecuencia_refacturacion="mensual", primer_vencimiento=dias(2)))
+def test_modo_solo_la_refacturacion(api):
+    """Modo "ultima" ("solo la refacturación"): SOLO UN AVISO, sin pagos ni cantidad de cuotas. La refacturación es cada
+    cuántos meses se vuelve a facturar: el aviso cae en el último mes de cada período contado desde la cuota 1
+    (trimestral con cuota 1 el 01/12/26 -> 01/02/27, 01/05/27, 01/08/27; el período que empezaría al terminar la póliza
+    es renovación). Mensual es automática: no avisa. La renovación copia el modo."""
+    cl = cliente(api)["id"]
+    p = ok(poliza(api, "1", desde="2026-12-01", hasta="2027-12-01", cliente_id=cl, cantidad_cuotas=1,
+                  frecuencia_refacturacion="trimestral", primer_vencimiento="2026-12-01"))
+    assert p["refacturaciones"] == ["2027-02-01", "2027-05-01", "2027-08-01"]   # el ejemplo del usuario, en 1 cuota
     assert p["modo_aviso_cuotas"] == "todas"
-    p = ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": True, "modo": "ultima"}))
-    assert p["vencimiento_ultima_cuota"] == polizas._sumar_meses(dias(2), 2)   # 2 meses después de la cuota 1
-    assert tipos(api, "cuota") == []                                 # la cuota 1 (en 2 días) no avisa, aunque no esté paga
-    # una que termina pronto: avisa la última, sin botón de pago (solo_aviso)
-    q = ok(poliza(api, "2", desde=dias(-90), hasta=dias(300), cliente_id=p["cliente_id"], cantidad_cuotas=3,
-                  frecuencia_refacturacion="mensual", primer_vencimiento=(date.today() - timedelta(days=58)).isoformat()))
+    ok(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"activo": True, "modo": "ultima"}))
+    ev = [(e["fecha"], e["solo_aviso"]) for e in ok(api.get("/api/cronograma?anio=2027"))["eventos"]
+          if e["tipo"] == "cuota" and e["poliza_id"] == p["id"]]
+    assert ev == [("2027-02-01", True), ("2027-05-01", True), ("2027-08-01", True)]
+    # una que refactura en pocos días: avisa sin botón de pago, aunque ninguna cuota esté paga
+    inicio = (date.today() - timedelta(days=55)).isoformat()   # trimestral: aviso a los 2 meses de la cuota 1
+    q = ok(poliza(api, "2", desde=inicio, hasta=dias(300), cliente_id=cl, cantidad_cuotas=3,
+                  frecuencia_refacturacion="trimestral", primer_vencimiento=inicio))
     ok(api.post(f"/api/polizas/{q['id']}/avisar-cuotas", json={"activo": True, "modo": "ultima"}))
-    a = ok(api.get("/api/alertas?tipo=cuota"))
-    assert [(x["poliza_id"], x["numero_cuota"], x["solo_aviso"]) for x in a] == [(q["id"], 3, True)]
-    assert a[0]["texto"].startswith("Hay que refacturar") and "Avisarle al cliente" in a[0]["texto"]
-    d = date.fromisoformat(a[0]["fecha"])
-    ev = [e for e in ok(api.get(f"/api/cronograma?anio={d.year}&mes={d.month}"))["eventos"] if e["tipo"] == "cuota"]
-    assert [(e["poliza_id"], e["fecha"], e["solo_aviso"]) for e in ev if e["poliza_id"] == q["id"]] == [(q["id"], a[0]["fecha"], True)]
-    # en "todas", la misma póliza vuelve a avisar la cuota 1 sin pagar (vencida)
+    a = [x for x in ok(api.get("/api/alertas?tipo=cuota")) if x["poliza_id"] == q["id"]]
+    assert [(x["fecha"], x["solo_aviso"]) for x in a] == [(polizas._sumar_meses(inicio, 2), True)]
+    assert a[0]["texto"].startswith("Hay que refacturar (trimestral)") and "Avisarle al cliente" in a[0]["texto"]
+    # en "todas" la misma póliza avisa la cuota 1 sin pagar (vencida), con pagos
     ok(api.post(f"/api/polizas/{q['id']}/avisar-cuotas", json={"modo": "todas"}))
-    assert [(x["numero_cuota"], x["nivel"]) for x in ok(api.get("/api/alertas?tipo=cuota"))] == [(1, "vencida")]
-    # sin refacturación cargada, las cuotas son mensuales (el ejemplo del usuario: 01/12/26 y 3 cuotas -> 01/02/27)
-    r = ok(poliza(api, "3", desde="2026-11-01", hasta="2027-11-01", cliente_id=p["cliente_id"], cantidad_cuotas=3,
+    assert [(x["numero_cuota"], x["nivel"]) for x in ok(api.get("/api/alertas?tipo=cuota")) if x["poliza_id"] == q["id"]] == [(1, "vencida")]
+    # mensual es automática y "ninguna" no refactura: sin fechas
+    m = ok(poliza(api, "3", desde="2026-12-01", hasta="2027-12-01", cliente_id=cl, frecuencia_refacturacion="mensual",
                   primer_vencimiento="2026-12-01"))
-    assert r["vencimiento_ultima_cuota"] == "2027-02-01"
-    assert ok(poliza(api, "6", desde=dias(-90), hasta=dias(300), cliente_id=p["cliente_id"],
-                     cantidad_cuotas=3))["vencimiento_ultima_cuota"] is None   # sin cuota 1 no se calcula
-    assert ok(poliza(api, "4", desde=dias(-90), hasta=dias(300), cliente_id=p["cliente_id"],
-                     primer_vencimiento=dias(1)))["vencimiento_ultima_cuota"] == dias(1)   # una sola cuota: es la última
+    assert m["refacturaciones"] == [] and m["proxima_refacturacion"] is None
+    # sin cuota 1 cuenta desde el inicio de la vigencia; semestral en una póliza anual: una sola refacturación
+    s6 = ok(poliza(api, "4", desde="2026-12-01", hasta="2027-12-01", cliente_id=cl, frecuencia_refacturacion="semestral"))
+    assert s6["refacturaciones"] == ["2027-05-01"]
     assert "elegir una de" in error(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={"modo": "quincenal"}))
     assert "Falta qué cambiar" in error(api.post(f"/api/polizas/{p['id']}/avisar-cuotas", json={}))
     assert ok(api.post(f"/api/polizas/{p['id']}/renovar", json={"numero": "5"}))["modo_aviso_cuotas"] == "ultima"

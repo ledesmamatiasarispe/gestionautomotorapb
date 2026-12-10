@@ -159,7 +159,8 @@ POST   /api/polizas/{id}/renovar   {numero (obligatorio) y lo que cambie}   [U] 
          frecuencia; asegurado = dueño actual. 400 si la anterior está anulada o ya fue renovada.
 POST   /api/polizas/{id}/avisar-cuotas  {activo: true|false, modo: todas|ultima}  [U] -> Póliza   la campanita:
                                     avisos de vencimiento de cuota de ESTA póliza (alertas, mail y cronograma). Viene
-                                    uno o los dos. modo "ultima" = solo avisa la última cuota del plan. Apagada y
+                                    uno o los dos. Póliza trae total_cuotas, espaciado_cuotas y cuotas_por_periodo (polizas.plan_cuotas;
+                                    cantidad_cuotas = cuotas por refacturación). modo "ultima" = solo avisa cuándo refacturar (sin pagos; Póliza.refacturaciones, proxima_refacturacion). Apagada y
                                     "todas" al crear; la renovación copia los dos. 400 en una anulada.
 POST   /api/polizas/{id}/anular    {motivo (obligatorio)}   [U] -> Póliza
 POST   /api/polizas/{id}/desanular                          [A] -> Póliza   (revalida la superposición)

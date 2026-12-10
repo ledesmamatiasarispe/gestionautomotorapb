@@ -23,9 +23,13 @@ ESTADO (deducido, nunca guardado): anulada > renovada (tiene una renovación no 
 a_iniciar (hoy < desde) > por_vencer (faltan <= N días, N = los días antes en que aparece la alerta de vigencia,
 opciones.ritmo, 15 por defecto) > vigente.
 
-CUOTAS. cantidad_cuotas es el plan de pagos ("3 CUOTAS"). Las cuotas no se generan por adelantado: el vencimiento
-de la cuota 1 es primer_vencimiento y cada pago registra el próximo (nunca se edita en el lugar). Al pagar la
-última no queda vencimiento de cuota.
+CUOTAS (usuario, 2026-12-10). La refacturación es cada cuántos meses se vuelve a facturar; cantidad_cuotas es en
+cuántas cuotas se paga CADA refacturación (trimestral en 3 = una por mes; en 1 = una cada 3 meses). plan_cuotas(p):
+cuotas parejas (período / cantidad meses), repetidas período tras período desde la cuota 1 hasta el fin de vigencia;
+total_cuotas = las de toda la vigencia. Una combinación que no encaja (cantidad que no divide al período, o "ninguna")
+sigue el criterio VIEJO: cantidad_cuotas es el total y se separan por la refacturación (así lo cargaba el Excel).
+Las cuotas no se generan por adelantado: el vencimiento de la cuota 1 es primer_vencimiento y cada pago registra el
+próximo (nunca se edita en el lugar). Al pagar la última no queda vencimiento de cuota.
 """
 import calendar
 import re
@@ -205,16 +209,42 @@ def _completar(r, hoy: str, dias: int) -> dict:
     p["estado"] = _estado(p, hoy, dias)
     p["tipo"] = tipo(p)
     p["dias_para_vencer"] = (date.fromisoformat(p["vigencia_hasta"]) - date.fromisoformat(hoy)).days
-    p["vencimiento_ultima_cuota"] = vencimiento_ultima_cuota(p)
-    total, pagadas = p["cantidad_cuotas"], p["cuotas_pagadas"]
+    p["refacturaciones"] = fechas_refacturacion(p)
+    p["proxima_refacturacion"] = next((f for f in p["refacturaciones"] if f >= hoy), None)
+    plan = plan_cuotas(p)
+    p["total_cuotas"], p["espaciado_cuotas"], p["cuotas_por_periodo"] = plan["total"], plan["espaciado"], plan["por_periodo"]
+    total, pagadas = p["total_cuotas"], p["cuotas_pagadas"]
     if p["anulada"] or pagadas >= total:
         p["proxima_cuota"], p["vencimiento_cuota"] = None, None
         p["cuota_texto"] = "" if p["anulada"] else f"{total} de {total} pagas"
     else:
         p["proxima_cuota"] = pagadas + 1
         p["vencimiento_cuota"] = p["ultimo_vencimiento"] if pagadas else p["primer_vencimiento"]
-        p["cuota_texto"] = f"cuota {pagadas + 1} de {total}"
+        p["cuota_texto"] = texto_cuota(p, pagadas + 1)
     return p
+
+
+def plan_cuotas(p: dict) -> dict:
+    """{espaciado (meses entre cuotas o None), total (cuotas de toda la vigencia), por_periodo (None = criterio viejo)}.
+    Ver CUOTAS arriba."""
+    meses, n = FRECUENCIAS[p["frecuencia_refacturacion"]], p["cantidad_cuotas"]
+    if meses >= 1 and n <= meses and meses % n == 0:
+        espaciado, total = meses // n, n
+        if p["primer_vencimiento"]:
+            total = 0
+            while total < 1000 and _sumar_meses(p["primer_vencimiento"], total * espaciado) < p["vigencia_hasta"]:
+                total += 1
+        return {"espaciado": espaciado, "total": max(total, 1), "por_periodo": n}
+    return {"espaciado": meses or None, "total": n, "por_periodo": None}
+
+
+def texto_cuota(p: dict, numero: int) -> str:
+    """"cuota 2 de 3 (período 1 de 4)": la cuota dentro de su refacturación; con el criterio viejo, "cuota 2 de 6"."""
+    n = p["cuotas_por_periodo"]
+    if not n:
+        return f"cuota {numero} de {p['total_cuotas']}"
+    periodos = -(-p["total_cuotas"] // n)
+    return f"cuota {(numero - 1) % n + 1} de {n}" + (f" (período {(numero - 1) // n + 1} de {periodos})" if periodos > 1 else "")
 
 
 def _listar(c, where: str = "1=1", params: tuple = ()) -> list[dict]:
@@ -386,8 +416,8 @@ def actualizar(usuario: dict, poliza_id: int, **datos) -> dict:
             datos = {**datos, "cliente_id": actual["cliente_id"]}
         d = _validar(c, datos, actual)
         pagadas = c.execute("SELECT count(*) FROM poliza_pagos WHERE poliza_id=?", (poliza_id,)).fetchone()[0]
-        if d["cantidad_cuotas"] < pagadas:
-            raise ErrorDeNegocio(f"Ya se pagaron {pagadas} cuotas: la cantidad de cuotas no puede ser menor.")
+        if plan_cuotas(d)["total"] < pagadas:
+            raise ErrorDeNegocio(f"Ya se pagaron {pagadas} cuotas: el plan no puede quedar con menos.")
         _exigir_sin_superposicion(c, d, excepto=poliza_id)
         _actualizar(c, usuario, "polizas", poliza_id, d, "poliza")
         return _poliza(c, poliza_id)
@@ -438,20 +468,29 @@ def avisa_cada_cuota(p: dict) -> bool:
     return bool(p["avisar_cuotas"]) and p["modo_aviso_cuotas"] != "ultima"
 
 
-def avisa_ultima_cuota(p: dict) -> bool:
-    """Modo "ultima": SOLO UN AVISO, sin cargar pagos: la fecha de la última cuota sale del plan (vencimiento_ultima_cuota),
-    para avisarle al cliente que termina."""
+def avisa_refacturacion(p: dict) -> bool:
+    """Modo "ultima" (en pantalla, "solo la refacturación"): SOLO UN AVISO, sin cargar pagos, cada vez que hay que
+    refacturar (fechas_refacturacion)."""
     return bool(p["avisar_cuotas"]) and p["modo_aviso_cuotas"] == "ultima"
 
 
-def vencimiento_ultima_cuota(p: dict) -> str | None:
-    """La fecha de la última cuota según el plan, sin mirar los pagos: vencimiento de la cuota 1 + refacturación ×
-    (cantidad de cuotas − 1). Sin refacturación cargada, las cuotas son MENSUALES (usuario: cuota 1 el 01/12/26 y 3
-    cuotas -> la última el 01/02/27). None solo si falta el vencimiento de la cuota 1."""
-    if not p["primer_vencimiento"]:
-        return None
-    meses = FRECUENCIAS[p["frecuencia_refacturacion"]] or 1
-    return _sumar_meses(p["primer_vencimiento"], meses * (p["cantidad_cuotas"] - 1))
+def fechas_refacturacion(p: dict) -> list[str]:
+    """Cuándo hay que refacturar (pasarle al cliente la cuponera del período siguiente), sin mirar pagos ni cantidad de
+    cuotas (usuario, 2026-12-10): la refacturación es cada cuántos meses se vuelve a facturar. El aviso cae en el ÚLTIMO
+    MES de cada período contado desde la cuota 1 (o desde el inicio de vigencia si no está): trimestral con cuota 1 el
+    01/12/26 -> 01/02/27, 01/05/27, 01/08/27… Solo los períodos que siguen dentro de la vigencia (si el siguiente
+    empezaría al terminar la póliza, toca renovar y eso lo avisa la vigencia). Mensual es automática y "ninguna" no
+    refactura: sin avisos."""
+    meses = FRECUENCIAS[p["frecuencia_refacturacion"]]
+    if meses < 2:
+        return []
+    inicio = p["primer_vencimiento"] or p["vigencia_desde"]
+    fechas = []
+    for k in range(240):
+        if _sumar_meses(inicio, (k + 1) * meses) >= p["vigencia_hasta"]:
+            break
+        fechas.append(_sumar_meses(inicio, k * meses + meses - 1))
+    return fechas
 
 
 def avisar_cuotas(usuario: dict, poliza_id: int, *, activo=None, modo=None) -> dict:
@@ -573,11 +612,13 @@ def proximo_vencimiento_sugerido(p: dict) -> str | None:
     paga + la frecuencia de refacturación. None si no hay cuota por pagar, si la que se paga es la última (no queda
     vencimiento), si no hay frecuencia o si la cuota que se paga no tiene vencimiento cargado. `p` es una póliza
     completada (_completar). La ficha lo muestra antes de pagar; es el MISMO cálculo, no una copia."""
-    if p["proxima_cuota"] is None or p["proxima_cuota"] >= p["cantidad_cuotas"]:
+    if p["proxima_cuota"] is None or p["proxima_cuota"] >= p["total_cuotas"]:
         return None
-    meses = FRECUENCIAS[p["frecuencia_refacturacion"]]
+    meses = p["espaciado_cuotas"]   # período / cuotas por período (o, con el criterio viejo, la refacturación)
     if not meses or not p["vencimiento_cuota"]:
         return None
+    if p["cuotas_por_periodo"] and p["primer_vencimiento"]:   # del calendario (no encadenado: un 31 no se corre a 28)
+        return _sumar_meses(p["primer_vencimiento"], meses * p["proxima_cuota"])
     return _sumar_meses(p["vencimiento_cuota"], meses)
 
 
@@ -592,9 +633,9 @@ def registrar_pago(usuario: dict, poliza_id: int, *, fecha_pago, nuevo_vencimien
         if p["anulada"]:
             raise ErrorDeNegocio(f"La póliza {p['numero']} está anulada: no se le registran pagos.")
         if p["proxima_cuota"] is None:
-            raise ErrorDeNegocio(f"Ya están pagas las {p['cantidad_cuotas']} cuotas de la póliza {p['numero']}.")
+            raise ErrorDeNegocio(f"Ya están pagas las {p['total_cuotas']} cuotas de la póliza {p['numero']}.")
         vencido = p["vencimiento_cuota"]
-        if p["proxima_cuota"] == p["cantidad_cuotas"]:
+        if p["proxima_cuota"] == p["total_cuotas"]:
             nuevo_vencimiento = None
         else:
             if nuevo_vencimiento is None:

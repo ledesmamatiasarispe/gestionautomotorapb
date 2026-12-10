@@ -652,14 +652,24 @@ polizas.avisar_cuotas (0/1, apagada por defecto), la CAMPANITA de la tarjeta Cuo
 /api/polizas/{id}/avisar-cuotas {activo}; historial avisos_cuotas_on/off; no en una anulada). Prendida en una póliza:
 sus cuotas aparecen en alertas (y su renglón en el mail) y en el cronograma; apagada, en ninguno. La renovación copia
 la campanita de la anterior.
-  MODO (2026-12-10, usuario): polizas.modo_aviso_cuotas 'todas' (de siempre: cada cuota, se sigue con los pagos) |
-  'ultima' = SOLO UN AVISO, SIN PAGOS (usuario: "no pide cargar pago, es solo alerta"): la fecha sale del plan,
-  polizas.vencimiento_ultima_cuota(p) = cuota 1 + refacturación × (cantidad − 1); SIN refacturación cargada las cuotas
-  son MENSUALES (usuario: cuota 1 el 01/12/26 y 3 cuotas -> la última el 01/02/27, "ahí hay que refacturar"); sin
-  cuota 1: None, no avisa y la ficha pide cargarla. La alerta dice "Hay que refacturar: …". alertas.alerta_ultima_cuota: aparece N días
-  antes, se va pasado el día (no hay pago que la cierre), solo_aviso=true (sin botón "Cargar pago"); el cronograma
-  pone un solo evento. En ese modo la ficha no muestra "Registrar pago" ni "cuota n de N" sino el plan y la fecha de
-  la última. polizas.avisa_cada_cuota / avisa_ultima_cuota deciden qué modo corre. Se elige con el
+  MODO (2026-12-10, usuario): polizas.modo_aviso_cuotas 'todas' (cada cuota, con pagos: el sistema de cuotas de
+  siempre) | 'ultima' = en pantalla "solo la refacturación": SOLO UN AVISO, SIN PAGOS.
+  REFACTURACIÓN (definición del usuario): cada cuántos meses se vuelve a facturar y se le pasa al cliente la cuponera
+  del período siguiente; NO es la separación entre cuotas ni depende de la cantidad de cuotas (un trimestral se puede
+  pagar en 1 o en 3 cuotas). Opciones en pantalla: Mensual (automática), Trimestral, Cuatrimestral, Semestral, Anual
+  (ninguna y bimestral quedan en la base por compatibilidad y solo se ven si ya estaban). polizas.fechas_refacturacion(p):
+  el aviso cae en el ÚLTIMO MES de cada período contado desde la cuota 1 (o el inicio de vigencia): trimestral con cuota
+  1 el 01/12/26 -> 01/02/27, 01/05/27, 01/08/27; un período que empezaría al terminar la póliza no se avisa (es
+  renovación). Mensual y ninguna: sin avisos. La póliza trae refacturaciones y proxima_refacturacion (>= hoy).
+  alertas.alerta_refacturacion: N días antes de la próxima, "Hay que refacturar (trimestral): pasarle la cuponera…",
+  solo_aviso=true (sin "Cargar pago"); el cronograma marca cada fecha. polizas.avisa_cada_cuota / avisa_refacturacion
+  deciden qué modo corre.
+  CUOTAS POR REFACTURACIÓN (usuario, 2026-12-10): cantidad_cuotas = en cuántas cuotas se paga CADA refacturación
+  (trimestral en 3 = una por mes; en 1 = todo junto cada 3 meses). polizas.plan_cuotas(p) -> espaciado (período /
+  cantidad), total_cuotas (toda la vigencia, desde la cuota 1) y cuotas_por_periodo; texto_cuota: "cuota 2 de 3
+  (período 1 de 4)". La sugerencia del próximo vencimiento sale del calendario (cuota 1 + espaciado × n, no
+  encadenada). Lo que no encaja (cantidad que no divide al período, "ninguna"; p. ej. el Excel: "mensual en 3 cuotas")
+  sigue el criterio viejo: cantidad = total, separadas por la refacturación (cuotas_por_periodo = null). Se elige con el
   selector que aparece junto a la campanita prendida (mismo POST, {modo}; historial avisos_cuotas_modo). La
   renovación copia el modo. Ya no está en Opciones > Avisos (sí sigue el ritmo aviso_cuota/urgente_cuota, que vale
 para las pólizas con la campanita prendida). opciones.migrar: una base con la opción global PRENDIDA prende la

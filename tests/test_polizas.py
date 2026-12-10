@@ -195,7 +195,7 @@ def test_pagos_de_cuota(api):
         (1, "2026-01-10", "2026-02-10"), (2, "2026-02-10", "2026-03-15"), (3, "2026-03-15", None)]
     assert [h["accion"] for h in ficha["historial"]].count("pago") == 3
     datos = {k: ficha[k] for k in polizas.CAMPOS}
-    assert "no puede ser menor" in error(api.put(f"/api/polizas/{p['id']}", json={**datos, "cantidad_cuotas": 2}))
+    assert "no puede quedar con menos" in error(api.put(f"/api/polizas/{p['id']}", json={**datos, "cantidad_cuotas": 2}))
     h = usuario_comun(api)
     assert api.delete(f"/api/polizas/{p['id']}/pagos/ultimo", headers=h).status_code == 403
     assert ok(api.delete(f"/api/polizas/{p['id']}/pagos/ultimo"))["cuota_texto"] == "cuota 3 de 3"
@@ -203,19 +203,34 @@ def test_pagos_de_cuota(api):
 
 
 def test_proximo_vencimiento_sugerido_es_el_que_pone_el_pago(api):
+    """Cuotas por refacturación (usuario): trimestral en 3 cuotas = una por mes, repetidas cada trimestre durante toda
+    la vigencia; en 1 cuota = una cada 3 meses. La sugerencia sale del calendario desde la cuota 1 (no encadenada)."""
     v = vehiculo(api, "AAA123", cliente(api)["id"])
     p = ok(poliza(api, "1", vehiculo_id=v["id"], cantidad_cuotas=3, frecuencia_refacturacion="trimestral",
-                  primer_vencimiento="2026-01-31"))
+                  primer_vencimiento="2026-01-31"))   # vigencia 2026-01-01 a 2027-01-01
     ficha = ok(api.get(f"/api/polizas/{p['id']}"))
-    assert ficha["proximo_vencimiento_sugerido"] == "2026-04-30"   # fin de mes recortado, como el pago
+    assert (ficha["total_cuotas"], ficha["espaciado_cuotas"], ficha["cuota_texto"]) == (12, 1, "cuota 1 de 3 (período 1 de 4)")
+    assert ficha["proximo_vencimiento_sugerido"] == "2026-02-28"   # fin de mes recortado, como el pago
     p = ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-01-30"}))
     assert p["vencimiento_cuota"] == ficha["proximo_vencimiento_sugerido"]
-    # pagar la 2 todavía deja vencimiento (el de la 3); pagar la última, no
-    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] == "2026-07-30"
-    ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-04-30"}))
-    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] is None   # la próxima es la última
-    ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-07-30"}))
-    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] is None   # todo pago
+    assert ok(api.get(f"/api/polizas/{p['id']}"))["proximo_vencimiento_sugerido"] == "2026-03-31"   # no se corre a 28
+    ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-02-27"}))
+    p = ok(api.post(f"/api/polizas/{p['id']}/pagos", json={"fecha_pago": "2026-03-30"}))
+    assert (p["cuota_texto"], p["vencimiento_cuota"]) == ("cuota 1 de 3 (período 2 de 4)", "2026-04-30")
+    # trimestral en 1 sola cuota: una cada 3 meses
+    uno = ok(poliza(api, "4", desde="2034-01-01", hasta="2035-01-01", vehiculo_id=v["id"], cantidad_cuotas=1,
+                    frecuencia_refacturacion="trimestral", primer_vencimiento="2034-01-10"))
+    uno = ok(api.get(f"/api/polizas/{uno['id']}"))
+    assert (uno["total_cuotas"], uno["cuota_texto"], uno["proximo_vencimiento_sugerido"]) == (4, "cuota 1 de 1 (período 1 de 4)", "2034-04-10")
+    # criterio viejo (lo que no encaja, como el Excel: mensual en 3 cuotas): 3 en total, una por mes; la última sin próxima
+    viejo = ok(poliza(api, "5", desde="2036-01-01", hasta="2037-01-01", vehiculo_id=v["id"], cantidad_cuotas=3,
+                      frecuencia_refacturacion="mensual", primer_vencimiento="2036-01-10"))
+    viejo = ok(api.get(f"/api/polizas/{viejo['id']}"))
+    assert (viejo["total_cuotas"], viejo["cuotas_por_periodo"], viejo["cuota_texto"], viejo["proximo_vencimiento_sugerido"]) == \
+        (3, None, "cuota 1 de 3", "2036-02-10")
+    ok(api.post(f"/api/polizas/{viejo['id']}/pagos", json={"fecha_pago": "2036-01-10"}))
+    ok(api.post(f"/api/polizas/{viejo['id']}/pagos", json={"fecha_pago": "2036-02-10"}))
+    assert ok(api.get(f"/api/polizas/{viejo['id']}"))["proximo_vencimiento_sugerido"] is None   # la próxima es la última
     # sin frecuencia, o sin vencimiento cargado de la cuota que se paga: null
     sin_frec = ok(poliza(api, "2", desde="2030-01-01", hasta="2031-01-01", vehiculo_id=v["id"], cantidad_cuotas=2,
                          primer_vencimiento="2030-01-10"))
