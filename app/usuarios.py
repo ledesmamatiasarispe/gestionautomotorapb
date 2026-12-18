@@ -106,3 +106,18 @@ def cambiar_password(usuario: dict, *, actual, nueva) -> None:
         salt, h = hash_password(nueva)
         c.execute("UPDATE usuarios SET password_hash=?, salt=?, debe_cambiar=0 WHERE legajo=?", (h, salt, usuario["legajo"]))
         _cerrar_sesiones(c, usuario["legajo"], excepto_token=usuario["token"])
+
+
+# ── guía de novedades (una vez por usuario y versión) ──
+def novedades_vistas(legajo: int) -> str:
+    """La última versión cuya guía de novedades ya vio este usuario ('' = ninguna). Va en config, no en el navegador:
+    así aparece una sola vez aunque use la app desde varias PCs o el celular."""
+    with transaccion() as c:
+        f = c.execute("SELECT valor FROM config WHERE clave=?", (f"novedades_vistas_{legajo}",)).fetchone()
+    return f["valor"] if f else ""
+
+
+def marcar_novedades_vistas(legajo: int, version: str) -> None:
+    with transaccion() as c:
+        c.execute("INSERT INTO config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor",
+                  (f"novedades_vistas_{legajo}", version))

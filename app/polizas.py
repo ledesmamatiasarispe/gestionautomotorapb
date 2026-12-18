@@ -264,7 +264,7 @@ def listar(*, q: str = "", estado: str = "", compania_id: int | None = None, cli
            incluir_anuladas: bool = False) -> list[dict]:
     where, params = ["1=1"], []
     if q:
-        where.append("(p.numero LIKE ? OR v.dominio LIKE ? OR cl.apellido_nombre LIKE ? OR f.nombre LIKE ? "
+        where.append("(p.numero LIKE ? OR REPLACE(v.dominio, '-', '') LIKE REPLACE(?, '-', '') OR cl.apellido_nombre LIKE ? OR f.nombre LIKE ? "
                      "OR p.cobertura LIKE ? OR p.marca LIKE ? OR p.modelo LIKE ? OR p.domicilio LIKE ?)")
         params += [f"%{q.strip()}%"] * 8
     if compania_id:

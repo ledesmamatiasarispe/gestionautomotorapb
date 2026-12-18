@@ -28,7 +28,50 @@ _FORMATOS = {
 POSICIONES_FIJAS = ("frente", "lateral_izq", "lateral_der", "trasera")
 POSICIONES = POSICIONES_FIJAS + ("extra",)
 MAX_ARCHIVADAS = 5
-CAMPOS = ("dominio", "marca", "modelo", "tipo", "anio", "uso", "notas")
+CAMPOS = ("dominio", "marca", "modelo", "tipo", "categoria", "anio", "uso", "notas", "vinculado_a")
+PREFIJO_REMOLQUE = "101-"   # remolque sin dominio propio: el dominio del que lo lleva con 101- adelante (y (1), (2)...)
+
+# CATEGORÍA según la Ley de Tránsito 24.449 (decreto 779/95, art. 28): L motos, M pasajeros, N carga, O remolques.
+# La G de todoterreno se agrega al final (M1G, N1G...) y solo vale para M y N. '' = sin cargar (vehículos viejos).
+CATEGORIAS = {
+    "L1": "Ciclomotor de 2 ruedas (hasta 50 cm³ y 50 km/h)",
+    "L2": "Ciclomotor de 3 ruedas (hasta 50 cm³ y 50 km/h)",
+    "L3": "Motocicleta (2 ruedas, más de 50 cm³ o 50 km/h)",
+    "L4": "Motocicleta con sidecar",
+    "L5": "Triciclo motorizado",
+    "M1": "Pasajeros, hasta 8 asientos más el conductor (auto)",
+    "M2": "Pasajeros, más de 8 asientos, hasta 5 t",
+    "M3": "Pasajeros, más de 8 asientos, más de 5 t",
+    "N1": "Carga, hasta 3,5 t",
+    "N2": "Carga, más de 3,5 t hasta 12 t",
+    "N3": "Carga, más de 12 t",
+    "O1": "Remolque o acoplado, hasta 0,75 t",
+    "O2": "Remolque o acoplado, más de 0,75 t hasta 3,5 t",
+    "O3": "Remolque o acoplado, más de 3,5 t hasta 10 t",
+    "O4": "Remolque o acoplado, más de 10 t",
+}
+
+
+def normalizar_categoria(categoria, todoterreno=False) -> str:
+    """'N1' + todoterreno -> 'N1G'. También acepta la categoría ya con la G ('N1G'). Vacía = sin categoría."""
+    cat = str(categoria or "").strip().upper()
+    if cat.endswith("G") and len(cat) == 3:
+        cat, todoterreno = cat[:2], True
+    if not cat:
+        if todoterreno:
+            raise ErrorDeNegocio("Para marcarlo todoterreno primero elegí la categoría.")
+        return ""
+    if cat not in CATEGORIAS:
+        raise ErrorDeNegocio(f"Categoría: elegir una de {', '.join(CATEGORIAS)}.")
+    if todoterreno in (True, 1, "1", "true", "on", "si", "sí"):
+        if cat[0] not in "MN":
+            raise ErrorDeNegocio("Solo los vehículos de categoría M o N pueden ser todoterreno (G).")
+        return cat + "G"
+    return cat
+
+
+def es_remolque(categoria: str) -> bool:
+    return str(categoria or "").startswith("O")
 
 
 def limpiar_dominio(valor) -> str:
@@ -46,14 +89,61 @@ def normalizar_dominio(valor) -> str:
     return d
 
 
-def _datos(c, datos: dict, excepto: int | None = None) -> dict:
+def _datos(c, datos: dict, excepto: int | None = None, exigir_categoria: bool = True) -> dict:
+    """exigir_categoria: la pantalla siempre la pide (reemplaza al "tipo" de texto libre, que queda solo como dato
+    viejo); el importador del Excel no la conoce y la deja vacía para completarla después."""
     d = {k: _texto(datos.get(k), k, obligatorio=False) for k in ("marca", "modelo", "tipo", "uso", "notas")}
-    d["dominio"] = normalizar_dominio(datos.get("dominio"))
+    d["categoria"] = normalizar_categoria(datos.get("categoria"), datos.get("todoterreno"))
+    if exigir_categoria and not d["categoria"]:
+        raise ErrorDeNegocio("Falta la categoría del vehículo (Ley de Tránsito: L, M, N u O).")
+    d["vinculado_a"] = _id(datos.get("vinculado_a"), "el vehículo que lo lleva", obligatorio=False)
+    if d["vinculado_a"]:
+        d["dominio"] = _dominio_remolque(c, d["vinculado_a"], d["categoria"], excepto)
+    else:
+        d["dominio"] = normalizar_dominio(datos.get("dominio"))
     d["anio"] = _numero(datos.get("anio"), "el año", entero=True, minimo=1900, maximo=2100)
     otro = c.execute("SELECT id FROM vehiculos WHERE dominio=? AND id IS NOT ?", (d["dominio"], excepto)).fetchone()
     if otro:
         raise ErrorDeNegocio(f"Ya existe el vehículo {d['dominio']}.")
     return d
+
+
+def _dominio_remolque(c, tractor_id: int, categoria: str, excepto: int | None) -> str:
+    """REMOLQUE SIN DOMINIO PROPIO (pedido del usuario): queda vinculado al vehículo que lo lleva y su dominio es el
+    de ese vehículo con 101- adelante, SIEMPRE 101 (usuario). Si lleva varios, se distinguen con un número atrás: el
+    primero 101-AB123CD, el segundo 101-AB123CD (1), el tercero 101-AB123CD (2)... (el número libre más bajo; uno que
+    ya estaba vinculado a ese mismo vehículo conserva el suyo). Se guarda así, con el guion, para que se
+    vea igual en todos lados; las búsquedas comparan sin guiones. Solo un remolque (categoría O) se vincula, y no a
+    otro remolque."""
+    if not es_remolque(categoria):
+        raise ErrorDeNegocio("Solo un remolque (categoría O) puede ir vinculado a otro vehículo.")
+    if tractor_id == excepto:
+        raise ErrorDeNegocio("Un remolque no se puede vincular a sí mismo.")
+    t = _vehiculo(c, tractor_id)
+    if es_remolque(t["categoria"]) or t["vinculado_a"]:
+        raise ErrorDeNegocio(f"{t['dominio']} es un remolque: elegí el vehículo que lo lleva.")
+    _exigir_activo(t, f"El vehículo {t['dominio']}")
+    usados = {}
+    for r in c.execute("SELECT id, dominio FROM vehiculos WHERE vinculado_a=?", (tractor_id,)):
+        usados[_numero_remolque(r["dominio"])] = r["id"]
+    for n, rid in usados.items():
+        if rid == excepto:
+            return _dominio_con_numero(t["dominio"], n)
+    n = 0
+    while n in usados:
+        n += 1
+    return _dominio_con_numero(t["dominio"], n)
+
+
+def _dominio_con_numero(dominio_tractor: str, n: int) -> str:
+    """(AB123CD, 0) -> '101-AB123CD'; (AB123CD, 1) -> '101-AB123CD (1)'."""
+    return PREFIJO_REMOLQUE + dominio_tractor + (f" ({n})" if n else "")
+
+
+def _numero_remolque(dominio: str) -> int:
+    """'101-AB123CD' -> 0; '101-AB123CD (2)' -> 2."""
+    m = re.search(r"\((\d+)\)$", dominio)
+    return int(m[1]) if m else 0
 
 
 def _vehiculo(c, vehiculo_id: int) -> dict:
@@ -94,14 +184,14 @@ def listar(*, q: str = "", incluir_baja: bool = False, sin_seguro: bool = False,
         where.append("t.cliente_id = ?")
         params.append(cliente_id)
     if q and q.strip():
-        where.append("(v.dominio LIKE ? OR v.marca LIKE ? OR v.modelo LIKE ? OR cl.apellido_nombre LIKE ?)")
+        where.append("(REPLACE(v.dominio, '-', '') LIKE ? OR v.marca LIKE ? OR v.modelo LIKE ? OR cl.apellido_nombre LIKE ?)")
         params += [f"%{limpiar_dominio(q)}%"] + [f"%{q.strip()}%"] * 3
     with transaccion() as c:
         filas = _listar(c, " AND ".join(where), tuple(params))
     return [v for v in filas if v["sin_seguro_vigente"] and v["activo"]] if sin_seguro else filas
 
 
-def crear(usuario: dict, *, cliente_id=None, desde=None, flota_id=None, cobertura="", **datos) -> dict:
+def crear(usuario: dict, *, cliente_id=None, desde=None, flota_id=None, cobertura="", exigir_categoria=True, **datos) -> dict:
     """Alta con su titular inicial (desde = hoy si no se dice). Con flota_id es el alta DESDE LA FLOTA: el titular es
     el cliente de la flota y el vehículo entra a ella en la misma transacción."""
     desde = _fecha(desde, "la fecha desde la que es el dueño", obligatorio=False) or _hoy()
@@ -116,7 +206,7 @@ def crear(usuario: dict, *, cliente_id=None, desde=None, flota_id=None, cobertur
         if cliente_id is None:
             raise ErrorDeNegocio("Falta el dueño.")
         _cliente_activo(c, cliente_id)
-        nuevo = _insertar(c, usuario, "vehiculos", _datos(c, datos), "vehiculo")
+        nuevo = _insertar(c, usuario, "vehiculos", _datos(c, datos, exigir_categoria=exigir_categoria), "vehiculo")
         _insertar(c, usuario, "vehiculo_titulares", {"vehiculo_id": nuevo, "cliente_id": cliente_id, "desde": desde},
                   "vehiculo", "titular", nuevo)
         if flota:
@@ -128,7 +218,16 @@ def actualizar(usuario: dict, vehiculo_id: int, **datos) -> dict:
     """Corrige los datos (también el dominio, si se cargó mal). El dueño cambia con vender()."""
     with transaccion() as c:
         _vehiculo(c, vehiculo_id)
-        _actualizar(c, usuario, "vehiculos", vehiculo_id, _datos(c, datos, vehiculo_id), "vehiculo")
+        d = _datos(c, datos, vehiculo_id)
+        remolques = c.execute("SELECT id, dominio FROM vehiculos WHERE vinculado_a=?", (vehiculo_id,)).fetchall()
+        if remolques and es_remolque(d["categoria"]):
+            raise ErrorDeNegocio(f"Lleva {len(remolques)} remolque(s) vinculado(s) ({', '.join(r['dominio'] for r in remolques)}): "
+                                 "no puede pasar a ser un remolque.")
+        _actualizar(c, usuario, "vehiculos", vehiculo_id, d, "vehiculo")
+        for r in remolques:   # el 101- (y su número) sigue al dominio del vehículo que lo lleva si se corrige
+            nuevo = _dominio_con_numero(d["dominio"], _numero_remolque(r["dominio"]))
+            if r["dominio"] != nuevo:
+                _actualizar(c, usuario, "vehiculos", r["id"], {"dominio": nuevo}, "vehiculo")
         return _ficha(c, vehiculo_id)
 
 
@@ -150,7 +249,8 @@ def eliminar(usuario: dict, vehiculo_id: int) -> None:
             ("flotas", "SELECT 1 FROM flota_vehiculos WHERE vehiculo_id=?"),
             ("fotos", "SELECT 1 FROM vehiculo_fotos WHERE vehiculo_id=?"),
             ("documentación", "SELECT 1 FROM documentos WHERE vehiculo_id=?"),
-            ("cambios de dueño", "SELECT 1 FROM vehiculo_titulares WHERE vehiculo_id=? AND hasta IS NOT NULL"))
+            ("cambios de dueño", "SELECT 1 FROM vehiculo_titulares WHERE vehiculo_id=? AND hasta IS NOT NULL"),
+            ("remolques vinculados", "SELECT 1 FROM vehiculos WHERE vinculado_a=?"))
             if c.execute(sql, (vehiculo_id,)).fetchone()]
         if usos:
             raise ErrorDeNegocio(f"{v['dominio']} tiene {', '.join(usos)}: no se elimina, se da de baja.")
@@ -270,6 +370,11 @@ def _ficha(c, vehiculo_id: int) -> dict:
     fotos = [dict(r) for r in c.execute(f"SELECT {_COLS_FOTO} FROM vehiculo_fotos WHERE vehiculo_id=? ORDER BY id DESC",
                                         (vehiculo_id,))]
     return {**v,
+            "vinculado": dict(r) if (r := c.execute(
+                "SELECT v.id, v.dominio, v.marca, v.modelo FROM vehiculos v WHERE v.id=?", (v["vinculado_a"],)).fetchone()) else None,
+            "remolques": [dict(r) for r in c.execute(
+                "SELECT id, dominio, marca, modelo, categoria, activo FROM vehiculos WHERE vinculado_a=? ORDER BY dominio",
+                (vehiculo_id,))],
             "titulares": [dict(r) for r in c.execute(
                 "SELECT t.id, t.cliente_id, cl.apellido_nombre AS cliente, t.desde, t.hasta FROM vehiculo_titulares t "
                 "JOIN clientes cl ON cl.id = t.cliente_id WHERE t.vehiculo_id=? ORDER BY t.desde DESC, t.id DESC", (vehiculo_id,))],

@@ -195,7 +195,7 @@ def test_una_fila_que_falla_no_deja_nada_a_medias(excel, tmp_path, en_base):
     db.inicializar()
     u = {"legajo": 1, "nombre": "Administrador"}
     otro = clientes.crear(u, apellido_nombre="Dueño Previo Ficticio")
-    vehiculos.crear(u, cliente_id=otro["id"], dominio="AAA111")
+    vehiculos.crear(u, cliente_id=otro["id"], dominio="AAA111", categoria="M1")
     rep = imp.importar(excel, base, aplicar=True, hoy=HOY)
     fila = _por_fila(rep)[("LA SEGUNDA", 2)]
     assert fila["estado"] == "rechazada" and "ya está cargado como de Dueño Previo Ficticio" in fila["motivo"]

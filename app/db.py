@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS vehiculos (
     marca   TEXT    NOT NULL DEFAULT '',
     modelo  TEXT    NOT NULL DEFAULT '',
     tipo    TEXT    NOT NULL DEFAULT '',
+    categoria TEXT  NOT NULL DEFAULT '',  -- Ley 24.449: L1..L5, M1..M3, N1..N3, O1..O4; +G todoterreno (M y N)
+    vinculado_a INTEGER REFERENCES vehiculos(id),   -- remolque sin dominio propio: el vehículo que lo lleva (dominio 101-...)
     anio    INTEGER,
     uso     TEXT    NOT NULL DEFAULT '',
     notas   TEXT    NOT NULL DEFAULT '',
@@ -405,6 +407,8 @@ def _agregar_columnas(c: sqlite3.Connection) -> None:
                                  ("polizas", "modelo", "TEXT NOT NULL DEFAULT ''"),
                                  ("polizas", "domicilio", "TEXT NOT NULL DEFAULT ''"),
                                  ("vehiculos", "notas", "TEXT NOT NULL DEFAULT ''"),
+                                 ("vehiculos", "categoria", "TEXT NOT NULL DEFAULT ''"),
+                                 ("vehiculos", "vinculado_a", "INTEGER REFERENCES vehiculos(id)"),
                                  ("polizas", "avisar_cuotas", "INTEGER NOT NULL DEFAULT 0 CHECK (avisar_cuotas IN (0, 1))"),
                                  ("flota_vehiculos", "cobertura", "TEXT NOT NULL DEFAULT ''"),
                                  ("polizas", "modo_aviso_cuotas", "TEXT NOT NULL DEFAULT 'todas' CHECK (modo_aviso_cuotas IN ('todas', 'ultima'))")):

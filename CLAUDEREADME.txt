@@ -2,7 +2,7 @@ CLAUDEREADME — memoria del proyecto para agentes de IA
 =====================================================
 
 Leé esto antes de tocar nada. Si cambiás algo de lo que dice acá, actualizalo en el mismo cambio.
-Estado: NÚCLEO DEL BACKEND ARMADO (punto 7): historial/auditoría, compañías, clientes, vehículos (titulares, venta,
+Estado (v0.1.9: categoría Ley 24.449, remolques 101-, guía de novedades): NÚCLEO DEL BACKEND ARMADO (punto 7): historial/auditoría, compañías, clientes, vehículos (titulares, venta,
 fotos), flotas y pólizas (superposición, renovación, estado, cuotas, adjunto), con su API (docs/api.txt) y tests.
 Punto 8: documentación con vencimiento, opciones globales, alertas, cronograma y mail semanal (backend completo).
 Frontend del dominio completo (puntos 8 FRONTEND y 8.F: todas las pantallas, alertas, cronograma, documentación y
@@ -711,3 +711,36 @@ IMPORTAR DESDE OTRA INSTALACIÓN (v0.1.4, pedido del usuario: "un importador que
   otra con la backup API de SQLite (origen abierto mode=ro), reemplaza adjuntos y clave (salvo que el .db elegido esté en
   esta misma carpeta data) y corre db.inicializar() para migrarla. Queda en historial entidad "sistema", accion
   "importacion_version". La ruta es de la PC SERVIDOR. Tests: tests/test_importar_version.py.
+
+CATEGORÍA DEL VEHÍCULO (2026-12-17, usuario; local, sin publicar todavía): vehiculos.categoria según la Ley de Tránsito
+  24.449 (decreto 779/95): L1-L5 motos, M1-M3 pasajeros, N1-N3 carga, O1-O4 remolques/acoplados; '' = sin cargar. La G de
+  todoterreno va pegada al final (M1G, N1G) y solo vale para M y N: vehiculos.normalizar_categoria(cat, todoterreno)
+  valida (acepta 'N1G' ya armado). En pantalla: combobox "Categoría (Ley de Tránsito)" + casilla "Todoterreno" que se
+  deshabilita fuera de M/N; el formulario manda la categoría ya armada. La lista CATEGORIAS está en vehiculos.py y en
+  app.js (mantenerlas iguales). Columna Categoría en la tabla de vehículos y en la ficha. vehiculos.es_remolque(cat)
+  (categoría O) queda lista para el paso siguiente: vincular remolques a un vehículo tractor.
+CACHÉ DE LA PANTALLA (2026-12-17): el celular seguía mostrando el app.js viejo después de reiniciar. main.pantalla() sirve
+  index.html agregando ?v=<mtime> a cada .js/.css de /static, y un middleware pone Cache-Control: no-cache en "/" y
+  /static (revalida con ETag: 304 si no cambió). Test: test_api.test_pantalla_no_queda_vieja_en_el_navegador.
+  CATEGORÍA OBLIGATORIA, TIPO ESCONDIDO (2026-12-17, usuario): el "tipo" de texto libre quedó de más. La pantalla ya no
+  lo muestra (va como input hidden en el editor para no borrarlo: _campos manda None a lo que no viene) y la categoría
+  es obligatoria: vehiculos._datos(exigir_categoria=True) en alta y edición; el importador del Excel pasa
+  exigir_categoria=False (no la conoce). Un vehículo viejo sin categoría muestra "Falta" (lista y ficha, con "antes:
+  <tipo>") y al editarlo se pide elegirla.
+REMOLQUE SIN DOMINIO PROPIO (2026-12-18, usuario; local, sin publicar): en el formulario la categoría va primero y
+  después el dominio. Con categoría O aparece la casilla "Dominio propio": marcada, dominio normal; desmarcada (default
+  en un alta), el dominio es un combo con los vehículos cargados (activos, no remolques) y al elegir uno se copia SOLO el
+  dueño (editable; usuario 2026-12-18: marca, modelo y año del remolque son otros). vehiculos.vinculado_a = ese vehículo y el dominio se guarda "101-<dominio>"
+  CON guion (se ve igual en todos lados); las búsquedas de vehículos, clientes y pólizas comparan con
+  REPLACE(dominio,'-',''). Reglas (vehiculos._dominio_remolque, test_remolque_sin_dominio_propio...): solo categoría O,
+  no a sí mismo ni a otro remolque, vehículo activo; varios por vehículo: siempre 101-, y del segundo en adelante (1), (2)... atrás (usuario 2026-12-18); corregir el
+  dominio del que lo lleva corrige el 101- de sus remolques; uno con remolques no pasa a categoría O ni se elimina.
+  Ficha: "Va con" en el remolque y "Remolques" en el que lo lleva. DECIDIDO (usuario, 2026-12-18): los remolques CON
+  dominio propio NO se vinculan por ahora; y las ventas no se van a manejar en este sistema, así que no se define qué
+  pasa con el remolque al vender el vehículo que lo lleva.
+GUÍA DE NOVEDADES (v0.1.9, usuario): después de actualizar, cada usuario ve UNA vez un recorrido con lo nuevo. app.js
+  NOVEDADES = { '<versión>': () => [pasos de ayuda.js con ir/el/titulo/texto] }; mostrarNovedades() corre al entrar
+  (antes de preguntarActualizacion, que ese día no se pregunta) si /api/auth/yo trae novedades_vistas != version, y lo
+  marca con POST /api/novedades/vistas (config "novedades_vistas_<legajo>": vale para todas las PCs y el celular).
+  Opciones > Versión tiene "Ver las novedades de esta versión". AL PUBLICAR UNA VERSIÓN CON CAMBIOS VISIBLES, agregar
+  su entrada en NOVEDADES (sin entrada no se muestra nada).

@@ -48,7 +48,7 @@ def test_un_vehiculo_en_una_sola_flota_a_la_vez(api):
 def test_baja_y_eliminar_flota(api):
     ana = cliente(api, "Ana Ficticia")
     vacia, usada = flota(api, ana["id"], "Vacía"), flota(api, ana["id"], "Usada")
-    ok(api.post(f"/api/flotas/{usada['id']}/vehiculos/nuevo", json={"dominio": "AAA111"}))
+    ok(api.post(f"/api/flotas/{usada['id']}/vehiculos/nuevo", json={"categoria": "N1", "dominio": "AAA111"}))
     h = usuario_comun(api)
     assert api.delete(f"/api/flotas/{vacia['id']}", headers=h).status_code == 403
     assert "tuvo vehículos" in error(api.delete(f"/api/flotas/{usada['id']}"))
@@ -66,8 +66,8 @@ def test_cobertura_propia_de_cada_vehiculo_en_la_flota(api):
     Se ve en la ficha de la flota, en "asegurado por" del vehículo y en los vehículos cubiertos de la póliza."""
     cl = cliente(api)
     fl = flota(api, cl["id"])
-    a = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "AAA111", "cobertura": "RIESGO TOTAL"}))
-    b = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "BBB222"}))
+    a = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"categoria": "N1", "dominio": "AAA111", "cobertura": "RIESGO TOTAL"}))
+    b = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"categoria": "N1", "dominio": "BBB222"}))
     p = ok(poliza(api, "1", desde=dias(-10), hasta=dias(300), flota_id=fl["id"], cobertura="TERCEROS COMPLETO"))
     f = ok(api.get(f"/api/flotas/{fl['id']}"))
     assert {v["dominio"]: v["cobertura"] for v in f["vehiculos"]} == {"AAA111": "RIESGO TOTAL", "BBB222": ""}

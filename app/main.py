@@ -12,11 +12,12 @@ Alertas, cronograma y documentación (alta, edición, renovación, baja): cualqu
 OPCIONES (verlas y cambiarlas), el catálogo de TIPOS de documentación, el mail (prueba, envíos, vista previa, estado)
 y eliminar un documento.
 """
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (actualizador, adjuntos, alertas, auth, clientes, companias, correo, cronograma, documentacion, flotas,
@@ -53,9 +54,27 @@ async def _no_encontrado(_req: Request, e: sv.NoEncontrado):
     return JSONResponse({"detail": str(e)}, status_code=404)
 
 
+_SIN_CACHE = {"Cache-Control": "no-cache"}
+
+
+@app.middleware("http")
+async def _revalidar_pantalla(req: Request, siguiente):
+    """Sin esto el navegador (sobre todo el del celular) se queda días con un app.js viejo después de actualizar:
+    no-cache lo obliga a preguntar cada vez, y si no cambió el servidor contesta 304 sin mandarlo de nuevo."""
+    r = await siguiente(req)
+    if req.url.path.startswith("/static/"):
+        r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
 @app.get("/", include_in_schema=False)
 def pantalla():
-    return FileResponse(FRONTEND / "index.html")
+    """index.html con ?v=<fecha del archivo> en cada .js/.css: un cambio de la pantalla es una dirección nueva y el
+    navegador no puede usar la copia vieja aunque la tenga guardada."""
+    html = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    html = re.sub(r'(src|href)="/static/([^"?]+\.(?:js|css))"',
+                  lambda m: f'{m[1]}="/static/{m[2]}?v={int((FRONTEND / m[2]).stat().st_mtime)}"', html)
+    return HTMLResponse(html, headers=_SIN_CACHE)
 
 
 # ── sesión ──
@@ -79,7 +98,15 @@ def logout(u: dict = Sesion):
 
 @app.get("/api/auth/yo")
 def yo(u: dict = Sesion):
-    return {k: u[k] for k in ("legajo", "nombre", "es_admin", "debe_cambiar")}
+    return {**{k: u[k] for k in ("legajo", "nombre", "es_admin", "debe_cambiar")},
+            "version": VERSION, "novedades_vistas": usuarios.novedades_vistas(u["legajo"])}
+
+
+@app.post("/api/novedades/vistas")
+def marcar_novedades_vistas(u: dict = Sesion):
+    """La guía de novedades se muestra UNA vez por usuario después de actualizar (en cualquier PC o celular)."""
+    usuarios.marcar_novedades_vistas(u["legajo"], VERSION)
+    return {"ok": True}
 
 
 @app.post("/api/auth/password")

@@ -26,13 +26,43 @@ def test_alta_edicion_y_dominio_unico(api):
     v = vehiculo(api, "ab-123-cd", cl["id"], anio="2019")
     assert (v["dominio"], v["anio"], v["cliente_id"]) == ("AB123CD", 2019, cl["id"])
     assert v["sin_seguro_vigente"] is True and v["asegurado_por"] is None
-    assert "Ya existe el vehículo AB123CD" in error(api.post("/api/vehiculos", json={"dominio": "AB 123 CD", "cliente_id": cl["id"]}))
+    assert "Ya existe el vehículo AB123CD" in error(api.post("/api/vehiculos", json={"dominio": "AB 123 CD", "cliente_id": cl["id"], "categoria": "M1"}))
     assert "Falta el dueño" in error(api.post("/api/vehiculos", json={"dominio": "AAA999"}))
-    assert "año" in error(api.post("/api/vehiculos", json={"dominio": "AAA999", "cliente_id": cl["id"], "anio": "1800"}))
-    e = ok(api.put(f"/api/vehiculos/{v['id']}", json={"dominio": "AB123CE", "marca": "Otra", "anio": 2020}))
+    assert "año" in error(api.post("/api/vehiculos", json={"dominio": "AAA999", "cliente_id": cl["id"], "anio": "1800", "categoria": "M1"}))
+    e = ok(api.put(f"/api/vehiculos/{v['id']}", json={"categoria": "M1", "dominio": "AB123CE", "marca": "Otra", "anio": 2020}))
     assert e["dominio"] == "AB123CE" and e["historial"][0]["antes"]["dominio"] == "AB123CD"
     assert [x["dominio"] for x in ok(api.get("/api/vehiculos?q=ab-123"))] == ["AB123CE"]
 
+
+
+@pytest.mark.parametrize("cat,tt,esperado", [
+    ("", False, ""), (None, None, ""), ("m1", False, "M1"), ("N1", True, "N1G"), ("M3", "true", "M3G"),
+    ("N2G", False, "N2G"), ("O4", False, "O4"), ("L3", False, "L3"),
+])
+def test_categoria_ley_24449(cat, tt, esperado):
+    assert vehiculos.normalizar_categoria(cat, tt) == esperado
+
+
+@pytest.mark.parametrize("cat,tt,mensaje", [
+    ("X9", False, "Categoría: elegir una de"), ("M4", False, "Categoría: elegir una de"),
+    ("O2", True, "Solo los vehículos de categoría M o N"), ("L3G", False, "Solo los vehículos de categoría M o N"),
+    ("", True, "primero elegí la categoría"),
+])
+def test_categoria_invalida(cat, tt, mensaje):
+    with pytest.raises(sv.ErrorDeNegocio, match=mensaje):
+        vehiculos.normalizar_categoria(cat, tt)
+
+
+def test_categoria_en_alta_y_edicion(api):
+    cl = cliente(api)
+    v = vehiculo(api, "AAA123", cl["id"], categoria="N1G")
+    assert v["categoria"] == "N1G" and not vehiculos.es_remolque(v["categoria"])
+    e = ok(api.put(f"/api/vehiculos/{v['id']}", json={"dominio": "AAA123", "categoria": "O2"}))
+    assert e["categoria"] == "O2" and vehiculos.es_remolque(e["categoria"])
+    assert "M o N" in error(api.put(f"/api/vehiculos/{v['id']}", json={"dominio": "AAA123", "categoria": "O2G"}))
+    assert ok(api.get(f"/api/vehiculos?q=AAA123"))[0]["categoria"] == "O2"
+    assert "Falta la categoría" in error(api.put(f"/api/vehiculos/{v['id']}", json={"dominio": "AAA123"}))
+    assert "Falta la categoría" in error(api.post("/api/vehiculos", json={"dominio": "BBB222", "cliente_id": cl["id"]}))
 
 def test_venta_cierra_un_titular_y_abre_otro(api):
     ana, beto = cliente(api, "Ana Ficticia"), cliente(api, "Beto Ficticio")
@@ -54,7 +84,7 @@ def test_venta_cierra_un_titular_y_abre_otro(api):
 def test_venta_saca_el_vehiculo_de_su_flota(api):
     ana, beto = cliente(api, "Ana Ficticia"), cliente(api, "Beto Ficticio")
     fl = flota(api, ana["id"])
-    v = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "AA111BB", "desde": "2026-01-01"}))
+    v = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"categoria": "N1", "dominio": "AA111BB", "desde": "2026-01-01"}))
     assert v["flota"] == fl["nombre"]
     ok(api.post(f"/api/vehiculos/{v['id']}/venta", json={"cliente_id": beto["id"], "fecha": "2026-05-01"}))
     f = ok(api.get(f"/api/vehiculos/{v['id']}"))
@@ -137,3 +167,38 @@ def test_las_fotos_siguen_al_vehiculo_aunque_cambie_de_duenio(api):
     ok(_subir(api, v["id"], "frente"))
     ok(api.post(f"/api/vehiculos/{v['id']}/venta", json={"cliente_id": beto["id"], "fecha": "2026-02-01"}))
     assert ok(api.get(f"/api/vehiculos/{v['id']}"))["fotos_vigentes"]["frente"] is not None
+
+
+def test_remolque_sin_dominio_propio_queda_vinculado_con_101(api):
+    cl = cliente(api)
+    camion = vehiculo(api, "AB123CD", cl["id"], categoria="N3")
+    r = vehiculo(api, "", cl["id"], categoria="O3", vinculado_a=camion["id"])
+    assert r["dominio"] == "101-AB123CD" and r["vinculado"]["dominio"] == "AB123CD"
+    assert [x["dominio"] for x in ok(api.get(f"/api/vehiculos/{camion['id']}"))["remolques"]] == ["101-AB123CD"]
+    # se busca con o sin guion, también desde clientes
+    assert [x["id"] for x in ok(api.get("/api/vehiculos?q=101ab"))] == [r["id"]]
+    assert [x["id"] for x in ok(api.get("/api/vehiculos?q=101-AB123"))] == [r["id"]]
+    assert ok(api.get("/api/clientes?q=101-ab123cd"))
+    # varios remolques en el mismo vehículo: siempre 101-, con (1), (2)... atrás; editar uno conserva su número; se reusa el libre más bajo
+    r2 = vehiculo(api, "", cl["id"], categoria="O1", vinculado_a=camion["id"])
+    r3 = vehiculo(api, "", cl["id"], categoria="O1", vinculado_a=camion["id"])
+    assert (r2["dominio"], r3["dominio"]) == ("101-AB123CD (1)", "101-AB123CD (2)")
+    assert ok(api.put(f"/api/vehiculos/{r2['id']}", json={"categoria": "O2", "vinculado_a": camion["id"]}))["dominio"] == "101-AB123CD (1)"
+    ok(api.put(f"/api/vehiculos/{r2['id']}", json={"dominio": "AD111AA", "categoria": "O2"}))
+    r4 = vehiculo(api, "", cl["id"], categoria="O1", vinculado_a=camion["id"])
+    assert r4["dominio"] == "101-AB123CD (1)"
+    # solo remolques se vinculan, y no a otro remolque ni a sí mismo
+    assert "Solo un remolque" in error(api.post("/api/vehiculos", json={
+        "cliente_id": cl["id"], "categoria": "M1", "vinculado_a": camion["id"]}))
+    assert "es un remolque" in error(api.post("/api/vehiculos", json={
+        "cliente_id": cl["id"], "categoria": "O1", "vinculado_a": r["id"]}))
+    assert "a sí mismo" in error(api.put(f"/api/vehiculos/{r['id']}", json={"categoria": "O3", "vinculado_a": r["id"]}))
+    # corregir el dominio del camión corrige el del remolque; el camión no puede pasar a remolque
+    ok(api.put(f"/api/vehiculos/{camion['id']}", json={"dominio": "AB123CE", "categoria": "N3"}))
+    assert ok(api.get(f"/api/vehiculos/{r['id']}"))["dominio"] == "101-AB123CE"
+    assert ok(api.get(f"/api/vehiculos/{r3['id']}"))["dominio"] == "101-AB123CE (2)"
+    assert "no puede pasar a ser un remolque" in error(api.put(f"/api/vehiculos/{camion['id']}", json={"dominio": "AB123CE", "categoria": "O4"}))
+    assert "remolques vinculados" in error(api.delete(f"/api/vehiculos/{camion['id']}"))
+    # con dominio propio deja de estar vinculado
+    p = ok(api.put(f"/api/vehiculos/{r['id']}", json={"dominio": "AC456DE", "categoria": "O3"}))
+    assert p["dominio"] == "AC456DE" and p["vinculado_a"] is None and p["vinculado"] is None

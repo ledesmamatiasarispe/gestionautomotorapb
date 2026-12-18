@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db, servicios as sv
+from app.version import VERSION
 
 
 @pytest.fixture()
@@ -34,7 +35,8 @@ def test_sin_sesion_no_se_entra(api):
 
 
 def test_yo_y_salir(api):
-    assert api.get("/api/auth/yo").json() == {"legajo": 1, "nombre": "Administrador", "es_admin": True, "debe_cambiar": False}
+    assert api.get("/api/auth/yo").json() == {"legajo": 1, "nombre": "Administrador", "es_admin": True, "debe_cambiar": False,
+                                             "version": VERSION, "novedades_vistas": ""}
     assert api.post("/api/auth/logout").status_code == 200
     assert api.get("/api/auth/yo").status_code == 401   # la sesión cerrada ya no sirve
 
@@ -76,3 +78,10 @@ def test_texto_y_fecha():
         sv._fecha("05/03/2026", "la fecha")
     with pytest.raises(sv.ErrorDeNegocio, match="elegir una de"):
         sv._opcion("x", ["a", "b"], "el tipo")
+
+
+def test_pantalla_no_queda_vieja_en_el_navegador(api):
+    """Después de actualizar, el celular no puede seguir usando un app.js guardado: links con ?v= y no-cache."""
+    r = api.get("/")
+    assert r.headers["cache-control"] == "no-cache" and 'src="/static/app.js?v=' in r.text
+    assert api.get("/static/app.js").headers["cache-control"] == "no-cache"

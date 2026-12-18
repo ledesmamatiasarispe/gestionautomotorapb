@@ -77,7 +77,32 @@ async function entrar() {
   // con una contraseña provisoria no se puede hacer otra cosa hasta cambiarla (el servidor también lo exige)
   if (S.usuario.debe_cambiar) { $('#vista').innerHTML = ''; return modalPassword(true); }
   irA(location.hash.slice(1) || 'inicio');
+  if (mostrarNovedades()) return;   // la guía de novedades primero; la pregunta de actualización, la próxima vez
   if (S.usuario.es_admin) preguntarActualizacion();
+}
+
+// ── guía de novedades: UNA vez por usuario después de actualizar (el servidor recuerda la última que vio) ──
+// Para cada versión con cambios para mostrar, una lista de pasos del recorrido de ayuda.js ({ ir, el, titulo, texto }).
+const NOVEDADES = {
+  '0.1.9': () => [
+    { titulo: 'Novedades de la versión 0.1.9', texto: 'En pocos pasos te mostramos lo que cambió en los <b>vehículos</b>. Lo podés volver a ver cuando quieras desde <b>Opciones</b>.' },
+    { ir: 'vehiculos', el: () => [...document.querySelectorAll('#ve-tabla th')].find(t => t.textContent.trim() === 'Categoría'),
+      titulo: 'Categoría del vehículo', texto: 'Cada vehículo tiene ahora su categoría de la Ley de Tránsito 24.449: <b>L</b> motos, <b>M</b> pasajeros, <b>N</b> carga y <b>O</b> remolques o acoplados. Los que ya estaban cargados dicen <b>Falta</b>: entrá y tocá Editar para elegirla. El viejo campo «Tipo» ya no se usa.' },
+    { ir: 'vehiculos', el: () => [...document.querySelectorAll('#vista .encabezado button')].find(b => b.textContent.includes('Nuevo vehículo')),
+      titulo: 'Cargar un vehículo', texto: 'La <b>categoría</b> va primero y es obligatoria. La casilla <b>Todoterreno</b> le agrega la G al final (M1G, N1G…) y solo se puede en M y N.' },
+    { titulo: 'Remolques sin patente', texto: 'Con una categoría de remolque (O) aparece <b>Dominio propio</b>. Si el remolque tiene patente, marcala y escribila. Si no, elegí de la lista el vehículo que lo lleva: queda vinculado y su dominio es el de ese vehículo con <b>101-</b> adelante (101-AB123CD). Si lleva más de uno: 101-AB123CD (1), (2)… Se copia el dueño; marca, modelo y año se cargan aparte.' },
+    { titulo: 'Remolques en la ficha', texto: 'En la ficha del remolque aparece <b>Va con</b> (el vehículo que lo lleva) y en la del vehículo, <b>Remolques</b>. Si corregís la patente del vehículo, la de sus remolques se corrige sola.' },
+  ],
+};
+
+/** Abre la guía de la versión instalada si este usuario todavía no la vio (o siempre, con `forzar`). */
+function mostrarNovedades(forzar = false) {
+  const v = S.usuario?.version, pasos = NOVEDADES[v];
+  if (!pasos || !window.Ayuda || (!forzar && S.usuario.novedades_vistas === v)) return false;
+  S.usuario.novedades_vistas = v;
+  api('/api/novedades/vistas', { metodo: 'POST' }).catch(() => {});   // se marca al abrirla: si se cierra, no vuelve
+  setTimeout(() => Ayuda.iniciar(pasos(), { completo: true }), 700);
+  return true;
 }
 
 /** Al entrar un administrador: si hay una versión nueva (y no se pospuso), se pregunta si se instala. */
@@ -144,7 +169,8 @@ async function vistaOpciones() {
       <p>Versión instalada: <b>${esc(a.version)}</b>${a.compilada ? '' : ' <span class="chip">desarrollo</span>'}</p>
       ${estado}
       ${a.repo ? `<p class="sutil">Se busca en GitHub (${esc(a.repo)}) cada vez que arranca la app${a.buscado_en ? ' · última búsqueda: ' + esc(a.buscado_en) : ''}.</p>` : ''}
-      ${admin && a.repo ? '<button onclick="buscarActualizacion(this)">Buscar ahora</button>' : ''}</div>
+      ${admin && a.repo ? '<button onclick="buscarActualizacion(this)">Buscar ahora</button>' : ''}
+      ${NOVEDADES[a.version] ? '<button onclick="mostrarNovedades(true)">Ver las novedades de esta versión</button>' : ''}</div>
     ${admin ? seccionesOpciones(conf) + tarjetaImportarVersion() : `<div class="tarjeta"><h3>Configuración</h3><p class="sutil">Los avisos de vencimiento, el resumen semanal por mail
       y los tipos de documentación los configura un administrador.</p></div>`}`;
   if (admin) conectarOpciones(conf);
@@ -455,11 +481,28 @@ const MESES_FRECUENCIA = { mensual: 1, bimestral: 2, trimestral: 3, cuatrimestra
 const POSICIONES = [['frente', 'Frente'], ['lateral_izq', 'Lateral izquierdo'], ['lateral_der', 'Lateral derecho'], ['trasera', 'Trasera']];
 // sugerencias (texto libre: son los valores que usaba el Excel)
 const SUGERENCIAS = {
-  tipo: ['AUTOMOTOR', 'MOTOCICLETA', 'TRACTOR DE CARRETA', 'CAMIONETA', 'CAMIÓN', 'ACOPLADO'],
   uso: ['PARTICULAR', 'COMERCIAL'],
   cobertura: ['TERCEROS', 'RC', 'TERCEROS COMPLETO', 'TODO RIESGO', 'RIESGO TOTAL'],
   medio_pago: ['CUPONERA', 'CBU', 'TARJETA DE CREDITO VISA', 'TARJETA DE CREDITO MASTERCARD'],
 };
+// categoría de la Ley de Tránsito 24.449 (decreto 779/95); la misma lista que vehiculos.CATEGORIAS del servidor
+const CATEGORIAS = [
+  ['L1', 'Ciclomotor de 2 ruedas (hasta 50 cm³ y 50 km/h)'], ['L2', 'Ciclomotor de 3 ruedas (hasta 50 cm³ y 50 km/h)'],
+  ['L3', 'Motocicleta (2 ruedas, más de 50 cm³ o 50 km/h)'], ['L4', 'Motocicleta con sidecar'], ['L5', 'Triciclo motorizado'],
+  ['M1', 'Pasajeros, hasta 8 asientos más el conductor (auto)'], ['M2', 'Pasajeros, más de 8 asientos, hasta 5 t'],
+  ['M3', 'Pasajeros, más de 8 asientos, más de 5 t'],
+  ['N1', 'Carga, hasta 3,5 t'], ['N2', 'Carga, más de 3,5 t hasta 12 t'], ['N3', 'Carga, más de 12 t'],
+  ['O1', 'Remolque o acoplado, hasta 0,75 t'], ['O2', 'Remolque o acoplado, más de 0,75 t hasta 3,5 t'],
+  ['O3', 'Remolque o acoplado, más de 3,5 t hasta 10 t'], ['O4', 'Remolque o acoplado, más de 10 t'],
+];
+const admiteTodoterreno = cat => /^[MN]/.test(cat || '');   // la G solo va en M y N
+/** 'N1G' -> 'N1G — Carga, hasta 3,5 t (todoterreno)'. */
+function textoCategoria(cat) {
+  if (!cat) return '';
+  const base = cat.slice(0, 2), desc = (CATEGORIAS.find(([k]) => k === base) || [])[1];
+  return `<b>${esc(cat)}</b>${desc ? ' — ' + esc(desc) : ''}${cat.endsWith('G') ? ' (todoterreno)' : ''}`;
+}
+
 const ACCIONES = {
   alta: 'Alta', edicion: 'Edición', baja: 'Baja', reactivacion: 'Reactivación', eliminacion: 'Eliminación',
   titular: 'Titular', venta: 'Venta', entra_a_flota: 'Entra a la flota', sale_de_flota: 'Sale de la flota',
@@ -578,9 +621,9 @@ function tablaVehiculos(vehiculos, clave) {
   const bajas = vehiculos.filter(v => !v.activo).length;
   const conNotas = vehiculos.some(v => v.notas);   // la columna Notas solo si alguno tiene
   return `${clave && bajas ? casillaOcultos(clave, bajas) : ''}<table ${clave ? tablaOcultos(clave) : ''}><thead><tr><th>Dominio</th><th>Marca y modelo</th>
-    <th>Tipo</th><th>Año</th><th>Dueño</th><th>Flota</th><th>Asegurado por</th><th>Seguro</th>${conNotas ? '<th>Notas</th>' : ''}</tr></thead><tbody>
+    <th>Categoría</th><th>Año</th><th>Dueño</th><th>Flota</th><th>Asegurado por</th><th>Seguro</th>${conNotas ? '<th>Notas</th>' : ''}</tr></thead><tbody>
     ${vehiculos.map(v => `<tr class="${v.activo ? '' : 'baja'}"><td>${enlaceVehiculo(v.id, v.dominio)}</td><td>${esc([v.marca, v.modelo].filter(Boolean).join(' '))}</td>
-      <td>${esc(v.tipo)}</td><td>${esc(v.anio)}</td><td>${enlaceCliente(v.cliente_id, v.cliente)}</td><td>${v.flota_id ? enlaceFlota(v.flota_id, v.flota) : ''}</td>
+      <td>${v.categoria ? esc(v.categoria) : '<span class="chip ambar" title="Editalo para elegir la categoría">Falta</span>'}</td><td>${esc(v.anio)}</td><td>${enlaceCliente(v.cliente_id, v.cliente)}</td><td>${v.flota_id ? enlaceFlota(v.flota_id, v.flota) : ''}</td>
       <td>${textoAsegurado(v.asegurado_por)}</td><td>${v.activo ? chipSeguro(v) : '<span class="chip">De baja</span>'}</td>${conNotas ? `<td>${nota(v.notas)}</td>` : ''}</tr>`).join('')}
   </tbody></table>`;
 }
@@ -763,15 +806,27 @@ async function pintarVehiculos() {
 
 /** Alta (con dueño o desde una flota) y edición de un vehículo. `en`: { cliente_id } o { flota_id, flota }. */
 async function modalVehiculo(v, en = {}) {
-  const clientes = v || en.flota_id ? [] : await api('/api/clientes?incluir_baja=true');
+  const [clientes, todos] = await Promise.all([v || en.flota_id ? [] : api('/api/clientes?incluir_baja=true'), api('/api/vehiculos?incluir_baja=true')]);
+  // a qué vehículo se puede vincular un remolque sin dominio propio: los activos que no son remolques (ni él mismo)
+  S.tractores = todos.filter(t => t.activo && !esRemolque(t.categoria) && !t.vinculado_a && t.id !== v?.id);
+  S.remolquesDe = id => todos.filter(r => r.vinculado_a === id && r.id !== v?.id);
+  S.esteRemolque = v;
+  const propio = v ? !v.vinculado_a : false;   // remolque nuevo: arranca eligiendo el vehículo que lo lleva
   const dueno = v ? '' : en.flota_id
     ? `<p class="ancho sutil">Se carga en la flota <b>${esc(en.flota)}</b>: el dueño es el cliente de la flota.</p>`
     : `${cSelect('cliente_id', 'Dueño', paresClientes(clientes, en.cliente_id), en.cliente_id, 'Elegí el cliente…', 'required', 'ancho')}`;
-  formModal('f-vehiculo', v ? 'Editar ' + esc(v.dominio) : (en.flota_id ? 'Cargar vehículo nuevo en la flota' : 'Nuevo vehículo'), `
-    ${cInput('dominio', 'Dominio', v?.dominio, 'required autocapitalize="characters"')}
+  const form = formModal('f-vehiculo', v ? 'Editar ' + esc(v.dominio) : (en.flota_id ? 'Cargar vehículo nuevo en la flota' : 'Nuevo vehículo'), `
+    <input type="hidden" name="tipo" value="${esc(v?.tipo || '')}">
+    ${cSelect('categoria', 'Categoría (Ley de Tránsito)', CATEGORIAS.map(([k, t]) => [k, `${k} — ${t}`]), (v?.categoria || '').slice(0, 2), 'Elegí la categoría…', 'required onchange="ajustarTodoterreno(this.form)"', 'ancho')}
+    ${v?.tipo && !v.categoria ? `<p class="ancho sutil chico">Antes figuraba como <b>${esc(v.tipo)}</b>: elegí la categoría que le corresponde.</p>` : ''}
+    <label class="check ancho"><input type="checkbox" name="todoterreno" ${v?.categoria?.endsWith('G') ? 'checked' : ''} ${admiteTodoterreno(v?.categoria) ? '' : 'disabled'}> Todoterreno (agrega la G: M1G, N1G…; solo categorías M y N)</label>
+    <label class="check ancho" id="ve-propio"><input type="checkbox" name="dominio_propio" ${propio ? 'checked' : ''} onchange="ajustarDominio(this.form)"> Dominio propio (el remolque tiene su propia patente)</label>
+    ${cInput('dominio', 'Dominio', v && !v.vinculado_a ? v.dominio : '', 'required autocapitalize="characters"', 'ancho')}
+    ${cSelect('vinculado_a', 'Dominio: vehículo que lo lleva', S.tractores.map(t => [t.id, `${t.dominio} — ${[t.marca, t.modelo].filter(Boolean).join(' ')}${t.cliente ? ' (' + t.cliente + ')' : ''}`]),
+      v?.vinculado_a, 'Elegí el vehículo…', 'onchange="copiarDeTractor(this.form)"', 'ancho')}
+    <p class="ancho sutil chico" id="ve-101"></p>
     ${cInput('marca', 'Marca', v?.marca)}
     ${cInput('modelo', 'Modelo', v?.modelo)}
-    ${cInput('tipo', 'Tipo', v?.tipo, 'list="dl-tipo"')}${lista('dl-tipo', SUGERENCIAS.tipo)}
     ${cInput('anio', 'Año', v?.anio, 'inputmode="numeric"')}
     ${cInput('uso', 'Uso', v?.uso, 'list="dl-uso"')}${lista('dl-uso', SUGERENCIAS.uso)}
     ${dueno}
@@ -780,12 +835,58 @@ async function modalVehiculo(v, en = {}) {
     ${cArea('notas', 'Notas', v?.notas)}`,
   async d => {
     let r;
+    d.categoria = d.categoria ? d.categoria + (d.todoterreno && admiteTodoterreno(d.categoria) ? 'G' : '') : '';
+    if (esRemolque(d.categoria) && !d.dominio_propio) delete d.dominio;   // el servidor lo arma: 101- + el del vehículo
+    else d.vinculado_a = '';
+    delete d.todoterreno; delete d.dominio_propio;
     if (v) r = await api('/api/vehiculos/' + v.id, { metodo: 'PUT', datos: d });
     else if (en.flota_id) r = await api(`/api/flotas/${en.flota_id}/vehiculos/nuevo`, { metodo: 'POST', datos: d });
     else r = await api('/api/vehiculos', { metodo: 'POST', datos: d });
     cerrarModal(); avisar(v ? 'Vehículo actualizado.' : 'Vehículo cargado.');
     irA(en.flota_id ? 'flotas/' + en.flota_id : 'vehiculos/' + r.id);
-  }).dataset.modo = v ? 'editar' : en.flota_id ? 'flota' : 'alta';   // data-modo: qué pasos muestra la Ayuda del formulario
+  });
+  form.dataset.modo = v ? 'editar' : en.flota_id ? 'flota' : 'alta';   // data-modo: qué pasos muestra la Ayuda del formulario
+  ajustarDominio(form);
+}
+
+/** En el formulario del vehículo: la casilla Todoterreno solo se puede marcar con una categoría M o N. */
+function ajustarTodoterreno(form) {
+  const casilla = form.elements.todoterreno, sirve = admiteTodoterreno(form.elements.categoria.value);
+  casilla.disabled = !sirve;
+  if (!sirve) casilla.checked = false;
+  ajustarDominio(form);
+}
+
+const esRemolque = cat => /^O/.test(cat || '');
+/** Un remolque (categoría O) sin "Dominio propio" no escribe dominio: elige el vehículo que lo lleva (101-…). */
+function ajustarDominio(form) {
+  const E = form.elements, remolque = esRemolque(E.categoria.value), combo = remolque && !E.dominio_propio.checked;
+  const mostrar = (el, si) => { el.closest('label').style.display = si ? '' : 'none'; el.disabled = !si; el.required = si; };
+  $('#ve-propio', form).style.display = remolque ? '' : 'none';
+  mostrar(E.dominio, !combo);
+  mostrar(E.vinculado_a, combo);
+  const t = S.tractores.find(x => String(x.id) === E.vinculado_a.value);
+  $('#ve-101', form).innerHTML = !combo ? '' : t ? `Va a quedar como <b>${esc(dominioRemolque(t))}</b>, vinculado a ese vehículo.`
+    : S.tractores.length ? 'Sin patente propia usa la del vehículo que lo lleva, con <b>101-</b> adelante.' : 'No hay vehículos cargados para vincularlo: cargá antes el que lo lleva.';
+  $('#ve-101', form).style.display = combo ? '' : 'none';
+}
+
+/** Como lo va a guardar el servidor: 101-AB123CD, y si ya lleva otros, 101-AB123CD (1), (2)... (el libre más bajo). */
+function dominioRemolque(t) {
+  if (S.esteRemolque?.vinculado_a === t.id) return S.esteRemolque.dominio;   // ya estaba con este: conserva el suyo
+  const usados = new Set(S.remolquesDe(t.id).map(r => +((r.dominio.match(/\((\d+)\)$/) || [0, 0])[1])));
+  let n = 0;
+  while (usados.has(n)) n++;
+  return `101-${t.dominio}${n ? ` (${n})` : ''}`;
+}
+
+/** Al elegir el vehículo que lleva al remolque copia SOLO el dueño (marca, modelo y año del remolque son otros). */
+function copiarDeTractor(form) {
+  const E = form.elements, t = S.tractores.find(x => String(x.id) === E.vinculado_a.value);
+  if (t) {
+    if (E.cliente_id && t.cliente_id && [...E.cliente_id.options].some(o => o.value === String(t.cliente_id))) E.cliente_id.value = t.cliente_id;
+  }
+  ajustarDominio(form);
 }
 
 async function modalVenta(v) {
@@ -829,8 +930,10 @@ async function fichaVehiculo(id) {
         <button class="${v.activo ? 'peligro' : ''}" onclick="hacer('/api/vehiculos/${v.id}/${v.activo ? 'baja' : 'alta'}', { listo: '${v.activo ? 'Vehículo dado de baja.' : 'Vehículo reactivado.'}' })">${v.activo ? 'Dar de baja' : 'Reactivar'}</button>
         ${soloAdmin(`<button class="peligro" onclick="hacer('/api/vehiculos/${v.id}', { metodo: 'DELETE', pregunta: '¿Eliminar este vehículo? Es solo para uno cargado por error, sin pólizas, flotas, fotos ni ventas.', listo: 'Vehículo eliminado.', ir: 'vehiculos' })">Eliminar</button>`)}</div></div>
     <div class="grilla">
-      <div class="tarjeta" id="ve-datos"><h3>Datos</h3>${datos([['Dominio', `<b>${esc(v.dominio)}</b>`], ['Marca', esc(v.marca)], ['Modelo', esc(v.modelo)], ['Tipo', esc(v.tipo)],
-        ['Año', esc(v.anio)], ['Uso', esc(v.uso)], ['Dueño', enlaceCliente(v.cliente_id, v.cliente)], ['Dueño desde', fecha(v.titular_desde)],
+      <div class="tarjeta" id="ve-datos"><h3>Datos</h3>${datos([['Dominio', `<b>${esc(v.dominio)}</b>`], ['Marca', esc(v.marca)], ['Modelo', esc(v.modelo)], 
+        ...(v.vinculado ? [['Va con', `${enlaceVehiculo(v.vinculado.id, v.vinculado.dominio)} <span class="sutil">(remolque sin dominio propio)</span>`]] : []),
+        ...(v.remolques?.length ? [['Remolques', v.remolques.map(r => enlaceVehiculo(r.id, r.dominio)).join(', ')]] : []),
+        ['Categoría', v.categoria ? textoCategoria(v.categoria) : `<span class="chip ambar">Falta</span>${v.tipo ? ` <span class="sutil">(antes: ${esc(v.tipo)})</span>` : ''}`], ['Año', esc(v.anio)], ['Uso', esc(v.uso)], ['Dueño', enlaceCliente(v.cliente_id, v.cliente)], ['Dueño desde', fecha(v.titular_desde)],
         ['Flota', v.flota_id ? enlaceFlota(v.flota_id, v.flota) : '']])}${auditoria(v)}</div>
       <div class="tarjeta" id="ve-seguro"><h3>Seguro</h3>
         ${v.asegurado_por ? `<p>Asegurado por ${textoAsegurado(v.asegurado_por)}</p>` : `<p><span class="chip rojo">Sin seguro vigente</span></p>`}

@@ -419,9 +419,12 @@
     'f-vehiculo': () => [
       { si: () => modo() === 'editar', titulo: 'Editar el vehículo', texto: 'Acá se corrigen los datos. El <b>dueño no se cambia</b> desde acá: cambia con una <b>venta</b>, para que quede la historia de titulares.' },
       { si: () => modo() === 'flota', el: () => conTexto('p', 'Se carga en la flota', modal()), titulo: 'Alta en la flota', texto: 'El vehículo se carga ya dentro de la flota, a nombre del cliente de la flota, y queda cubierto por la póliza de la flota.' },
+      { el: () => [campo('categoria'), campo('todoterreno')], titulo: 'Categoría', texto: 'Obligatoria. La categoría de la Ley de Tránsito 24.449: L motos, M pasajeros, N carga y O remolques o acoplados. Marcá Todoterreno para agregarle la G (M1G, N1G…): solo se puede en M y N.' },
+      { el: () => campo('dominio_propio'), titulo: 'Dominio propio', texto: 'Solo aparece en los remolques (categoría O). Marcalo si el remolque tiene su propia patente; si no, elegís el vehículo que lo lleva.' },
+      { el: () => campo('vinculado_a'), titulo: 'Vehículo que lo lleva', texto: 'El remolque sin patente usa la del vehículo que lo lleva, con 101- adelante (101-AB123CD), y queda vinculado a él. Un vehículo puede llevar varios: el segundo queda 101-AB123CD (1), el tercero (2)… Al elegirlo se copia solo su dueño (lo podés cambiar); marca, modelo y año se cargan aparte porque son los del remolque.' },
       { el: () => campo('dominio'), titulo: 'Dominio', texto: 'La patente: AAA123, AA123BB, 123ABC o A123BCD. Podés escribirla con guiones o espacios: se guarda sin ellos. No se repite.' },
       { el: () => [campo('marca'), campo('modelo'), campo('anio')], titulo: 'Marca, modelo y año', texto: 'Opcionales, para reconocerlo en los listados.' },
-      { el: () => [campo('tipo'), campo('uso')], titulo: 'Tipo y uso', texto: 'Texto libre; al escribir aparecen sugerencias (AUTOMOTOR, MOTOCICLETA, PARTICULAR, COMERCIAL…).' },
+      { el: () => campo('uso'), titulo: 'Uso', texto: 'Texto libre; al escribir aparecen sugerencias (PARTICULAR, COMERCIAL…).' },
       { si: () => modo() === 'alta', el: () => campo('cliente_id'), titulo: 'Dueño', texto: 'El cliente al que pertenece hoy. Si no existe, cargalo antes en Clientes.' },
       { si: () => modo() !== 'editar', el: () => campo('desde'), titulo: 'Desde', texto: 'Desde cuándo es suyo (o desde cuándo está en la flota). Vacío: hoy.' },
     ],

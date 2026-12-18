@@ -83,7 +83,7 @@ def test_superposicion_via_flota(api):
     assert "vía la flota 'Reparto'" in error(poliza(api, "4", desde="2027-03-01", hasta="2028-03-01",
                                                     vehiculo_id=asegurado["id"]))
     # 5) alta desde la flota: el vehículo nuevo entra cubierto, sin choque
-    nuevo = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"dominio": "AA222BB", "desde": "2026-06-01"}))
+    nuevo = ok(api.post(f"/api/flotas/{fl['id']}/vehiculos/nuevo", json={"categoria": "N1", "dominio": "AA222BB", "desde": "2026-06-01"}))
     cubiertos = ok(api.get(f"/api/polizas/{nuevo['polizas'][0]['id']}"))["vehiculos_cubiertos"]
     assert [(x["dominio"], x["desde"], x["hasta"]) for x in cubiertos] == [
         ("AA222BB", "2026-06-01", "2027-06-01"), ("AAA111", "2027-01-01", "2027-06-01")]

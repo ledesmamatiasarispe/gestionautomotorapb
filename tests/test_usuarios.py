@@ -71,3 +71,11 @@ def test_cambiar_la_propia_contrasena_cierra_las_otras_sesiones(api):
     assert api.post("/api/auth/password", json={"actual": "clave-admin", "nueva": "clave-nueva"}).status_code == 200
     assert api.get("/api/auth/yo").status_code == 200                           # la actual sigue
     assert api.get("/api/auth/yo", headers=como(api, otra)).status_code == 401   # la otra se cerró
+
+
+def test_novedades_se_marcan_una_vez_por_usuario(api):
+    from app.version import VERSION
+    yo = api.get("/api/auth/yo").json()
+    assert yo["version"] == VERSION and yo["novedades_vistas"] == ""
+    assert api.post("/api/novedades/vistas").status_code == 200
+    assert api.get("/api/auth/yo").json()["novedades_vistas"] == VERSION

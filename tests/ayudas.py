@@ -29,7 +29,7 @@ def cliente(api, nombre="Gómez Ficticio, Ana", **datos) -> dict:
 
 def vehiculo(api, dominio, cliente_id, **datos) -> dict:
     return ok(api.post("/api/vehiculos", json={"dominio": dominio, "cliente_id": cliente_id, "marca": "Marca X",
-                                               "modelo": "Modelo Y", "tipo": "AUTOMOTOR", "anio": 2015, "uso": "PARTICULAR",
+                                               "modelo": "Modelo Y", "tipo": "AUTOMOTOR", "categoria": "M1", "anio": 2015, "uso": "PARTICULAR",
                                                **datos}))
 
 

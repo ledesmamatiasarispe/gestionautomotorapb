@@ -374,7 +374,7 @@ def _importar(compania: dict, hoja: str, fila: int, d: dict, hoy: str, res: dict
             res["acciones"].append(f"vehículo existente: {dominio}")
         else:
             marca, modelo = _marca_modelo(d)
-            v = vehiculos.crear(USUARIO, cliente_id=cl["id"], desde=min(desde, hoy), dominio=dominio, marca=marca,
+            v = vehiculos.crear(USUARIO, exigir_categoria=False, cliente_id=cl["id"], desde=min(desde, hoy), dominio=dominio, marca=marca,
                                 modelo=modelo, tipo=_txt(d.get("tipo")), anio=d.get("anio"), uso=_txt(d.get("uso")))
             res["acciones"].append(f"vehículo nuevo: {dominio} {marca} {modelo}".rstrip())
         cubre["vehiculo_id"] = v["id"]
