@@ -76,3 +76,9 @@ def test_texto_y_fecha():
         sv._fecha("05/03/2026", "la fecha")
     with pytest.raises(sv.ErrorDeNegocio, match="elegir una de"):
         sv._opcion("x", ["a", "b"], "el tipo")
+
+
+def test_pantalla_no_queda_vieja_en_el_navegador(api):
+    r = api.get("/")
+    assert r.headers["cache-control"] == "no-cache" and 'src="/static/app.js?v=' in r.text
+    assert api.get("/static/app.js").headers["cache-control"] == "no-cache"

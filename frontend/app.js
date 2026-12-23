@@ -763,12 +763,17 @@ async function pintarVehiculos() {
 
 /** Alta (con dueño o desde una flota) y edición de un vehículo. `en`: { cliente_id } o { flota_id, flota }. */
 async function modalVehiculo(v, en = {}) {
-  const clientes = v || en.flota_id ? [] : await api('/api/clientes?incluir_baja=true');
+  const [clientes, todos] = await Promise.all([v || en.flota_id ? [] : api('/api/clientes?incluir_baja=true'), api('/api/vehiculos?incluir_baja=true')]);
+  // a qué vehículo se puede vincular un remolque 101-: los activos que no son remolques (más el que ya lo lleva)
+  const tractores = todos.filter(t => (t.activo || t.id === v?.vinculado_a) && !t.dominio.startsWith('101-') && t.id !== v?.id);
   const dueno = v ? '' : en.flota_id
     ? `<p class="ancho sutil">Se carga en la flota <b>${esc(en.flota)}</b>: el dueño es el cliente de la flota.</p>`
     : `${cSelect('cliente_id', 'Dueño', paresClientes(clientes, en.cliente_id), en.cliente_id, 'Elegí el cliente…', 'required', 'ancho')}`;
-  formModal('f-vehiculo', v ? 'Editar ' + esc(v.dominio) : (en.flota_id ? 'Cargar vehículo nuevo en la flota' : 'Nuevo vehículo'), `
-    ${cInput('dominio', 'Dominio', v?.dominio, 'required autocapitalize="characters"')}
+  const form = formModal('f-vehiculo', v ? 'Editar ' + esc(v.dominio) : (en.flota_id ? 'Cargar vehículo nuevo en la flota' : 'Nuevo vehículo'), `
+    ${cInput('dominio', 'Dominio (remolque sin patente: 101 adelante)', v?.dominio, 'required autocapitalize="characters"', 'ancho')}
+    ${cSelect('vinculado_a', 'Vehículo que lleva al remolque', tractores.map(t => [t.id, `${t.dominio} — ${[t.marca, t.modelo].filter(Boolean).join(' ')}${t.cliente ? ' (' + t.cliente + ')' : ''}`]),
+      v?.vinculado_a, 'Sin vincular', '', 'ancho')}
+    <p class="ancho sutil chico" id="ve-101" role="status"></p>
     ${cInput('marca', 'Marca', v?.marca)}
     ${cInput('modelo', 'Modelo', v?.modelo)}
     ${cInput('tipo', 'Tipo', v?.tipo, 'list="dl-tipo"')}${lista('dl-tipo', SUGERENCIAS.tipo)}
@@ -785,7 +790,47 @@ async function modalVehiculo(v, en = {}) {
     else r = await api('/api/vehiculos', { metodo: 'POST', datos: d });
     cerrarModal(); avisar(v ? 'Vehículo actualizado.' : 'Vehículo cargado.');
     irA(en.flota_id ? 'flotas/' + en.flota_id : 'vehiculos/' + r.id);
-  }).dataset.modo = v ? 'editar' : en.flota_id ? 'flota' : 'alta';   // data-modo: qué pasos muestra la Ayuda del formulario
+  });
+  form.dataset.modo = v ? 'editar' : en.flota_id ? 'flota' : 'alta';   // data-modo: qué pasos muestra la Ayuda del formulario
+  conectarRemolque(form, v, tractores, todos);
+}
+
+/** Con 101 adelante en el dominio aparece la lista para vincular el remolque al vehículo que lo lleva. */
+function conectarRemolque(form, v, tractores, todos) {
+  const { dominio, vinculado_a: combo } = form.elements, aviso = $('#ve-101', form);
+  const elegido = () => tractores.find(t => String(t.id) === combo.value);
+  // como lo va a guardar el servidor: 101-AB123CD, y si ya hay otro, 101-AB123CD (1), (2)...
+  const nombre = t => {
+    const base = '101-' + t.dominio, usa = d => todos.some(x => x.dominio === d);
+    if (v && (v.dominio === base || v.dominio.startsWith(base + ' ('))) return v.dominio;
+    let n = 0;
+    while (usa(base + (n ? ` (${n})` : ''))) n++;
+    return base + (n ? ` (${n})` : '');
+  };
+  const pintar = () => {
+    const d = dominio.value.toUpperCase().replace(/[\s\-.]/g, '');
+    const remolque = d.startsWith('101') && !/^101[A-Z]{3}$/.test(d);   // 101ABC es una moto vieja
+    combo.closest('label').style.display = aviso.style.display = remolque ? '' : 'none';
+    combo.disabled = !remolque;   // deshabilitado no se manda: queda sin vincular
+    const t = elegido();
+    const texto = !remolque ? '' : t ? `Va a quedar como ${nombre(t)}, vinculado a ${t.dominio}.` : 'Elegí el vehículo que lo lleva, o dejalo sin vincular.';
+    if (aviso.textContent !== texto) aviso.textContent = texto;   // sin cambios no se toca: el lector de pantalla lo repetiría
+  };
+  dominio.addEventListener('input', () => {
+    const patente = dominio.value.toUpperCase().replace(/[\s\-.]/g, '').replace(/^101/, '').replace(/\(\d*\)?$/, '');
+    combo.value = tractores.find(t => t.dominio === patente)?.id ?? '';   // si la patente ya está cargada, se elige sola
+    pintar();
+  });
+  combo.addEventListener('change', () => {
+    const t = elegido();
+    if (t) {
+      dominio.value = nombre(t);
+      const dueno = form.elements.cliente_id;   // se copia solo el dueño (se puede cambiar)
+      if (dueno && [...dueno.options].some(o => o.value === String(t.cliente_id))) dueno.value = t.cliente_id;
+    }
+    pintar();
+  });
+  pintar();
 }
 
 async function modalVenta(v) {
@@ -830,6 +875,8 @@ async function fichaVehiculo(id) {
         ${soloAdmin(`<button class="peligro" onclick="hacer('/api/vehiculos/${v.id}', { metodo: 'DELETE', pregunta: '¿Eliminar este vehículo? Es solo para uno cargado por error, sin pólizas, flotas, fotos ni ventas.', listo: 'Vehículo eliminado.', ir: 'vehiculos' })">Eliminar</button>`)}</div></div>
     <div class="grilla">
       <div class="tarjeta" id="ve-datos"><h3>Datos</h3>${datos([['Dominio', `<b>${esc(v.dominio)}</b>`], ['Marca', esc(v.marca)], ['Modelo', esc(v.modelo)], ['Tipo', esc(v.tipo)],
+        ...(v.vinculado ? [['Va con', enlaceVehiculo(v.vinculado.id, v.vinculado.dominio)]] : []),
+        ...(v.remolques.length ? [['Remolques', v.remolques.map(r => enlaceVehiculo(r.id, r.dominio) + (r.activo ? '' : ' (de baja)')).join(', ')]] : []),
         ['Año', esc(v.anio)], ['Uso', esc(v.uso)], ['Dueño', enlaceCliente(v.cliente_id, v.cliente)], ['Dueño desde', fecha(v.titular_desde)],
         ['Flota', v.flota_id ? enlaceFlota(v.flota_id, v.flota) : '']])}${auditoria(v)}</div>
       <div class="tarjeta" id="ve-seguro"><h3>Seguro</h3>

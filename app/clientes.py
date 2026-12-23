@@ -36,7 +36,7 @@ def listar(*, q: str = "", incluir_baja: bool = False) -> list[dict]:
         # también por dominio de sus vehículos ACTUALES (titular abierto), limpiado como lo guarda el alta
         where.append("(cl.apellido_nombre LIKE ? OR cl.documento LIKE ? OR cl.mail LIKE ? OR EXISTS ("
                      "SELECT 1 FROM vehiculo_titulares t JOIN vehiculos v ON v.id = t.vehiculo_id "
-                     "WHERE t.cliente_id = cl.id AND t.hasta IS NULL AND v.dominio LIKE ?))")
+                     "WHERE t.cliente_id = cl.id AND t.hasta IS NULL AND REPLACE(v.dominio, '-', '') LIKE ?))")
         limpio = vehiculos.limpiar_dominio(q)   # "-" queda vacío: LIKE NULL no encuentra nada (y no todos)
         params += [f"%{q.strip()}%"] * 3 + [f"%{limpio}%" if limpio else None]
     with transaccion() as c:

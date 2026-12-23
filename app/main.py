@@ -12,11 +12,12 @@ Alertas, cronograma y documentación (alta, edición, renovación, baja): cualqu
 OPCIONES (verlas y cambiarlas), el catálogo de TIPOS de documentación, el mail (prueba, envíos, vista previa, estado)
 y eliminar un documento.
 """
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (actualizador, adjuntos, alertas, auth, clientes, companias, correo, cronograma, documentacion, flotas,
@@ -53,9 +54,22 @@ async def _no_encontrado(_req: Request, e: sv.NoEncontrado):
     return JSONResponse({"detail": str(e)}, status_code=404)
 
 
+@app.middleware("http")
+async def _revalidar_pantalla(req: Request, siguiente):
+    """Sin esto el navegador (sobre todo el del celular) se queda días con un app.js viejo después de actualizar."""
+    r = await siguiente(req)
+    if req.url.path.startswith("/static/"):
+        r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
 @app.get("/", include_in_schema=False)
 def pantalla():
-    return FileResponse(FRONTEND / "index.html")
+    """index.html con ?v=<fecha del archivo> en cada .js/.css: un cambio de la pantalla es una dirección nueva."""
+    html = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    html = re.sub(r'(src|href)="/static/([^"?]+\.(?:js|css))"',
+                  lambda m: f'{m[1]}="/static/{m[2]}?v={int((FRONTEND / m[2]).stat().st_mtime)}"', html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 # ── sesión ──

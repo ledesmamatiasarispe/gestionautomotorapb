@@ -71,7 +71,8 @@ Cliente = {id, apellido_nombre, documento, mail, telefono, domicilio, notas, act
 
 Vehículos
 ---------
-Campos: dominio (obligatorio; se normaliza a mayúsculas sin espacios/guiones/puntos; formatos AAA123, AA123BB,
+Campos: vinculado_a (opcional: id del vehículo que lleva a un remolque 101-; el dominio lo arma el servidor; si no viene,
+        queda sin vincular), dominio (obligatorio; se normaliza a mayúsculas sin espacios/guiones/puntos; formatos AAA123, AA123BB,
 123ABC, A123BCD), marca, modelo, tipo, anio (1900-2100, opcional), uso, notas (texto libre, con renglones). tipo y uso son texto libre (el Excel usa
 AUTOMOTOR/MOTOCICLETA/TRACTOR DE CARRETA y PARTICULAR/COMERCIAL).
 GET    /api/vehiculos?q=&incluir_baja=false&sin_seguro=false&cliente_id=   [U] -> [VehículoLista]

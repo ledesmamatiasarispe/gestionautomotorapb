@@ -711,3 +711,11 @@ IMPORTAR DESDE OTRA INSTALACIÓN (v0.1.4, pedido del usuario: "un importador que
   otra con la backup API de SQLite (origen abierto mode=ro), reemplaza adjuntos y clave (salvo que el .db elegido esté en
   esta misma carpeta data) y corre db.inicializar() para migrarla. Queda en historial entidad "sistema", accion
   "importacion_version". La ruta es de la PC SERVIDOR. Tests: tests/test_importar_version.py.
+
+RAMA desde-0.1.8 (2026-12-22, usuario): la 0.1.9 (categorías, novedades) queda EN PAUSA y se sigue desde la 0.1.8.
+REMOLQUES CON 101 (v0.1.10, 2026-12-22, usuario): sin categorías: es remolque el dominio que empieza con 101
+  seguido de una patente válida (101ABC sigue siendo una moto vieja). Se guarda "101-AB123CD" y puede vincularse
+  (vehiculos.vinculado_a, opcional, misma columna que la 0.1.9) al vehículo que lo lleva: el dominio sale de ese vehículo,
+  con (1), (2)... si hay varios. Corregir la patente del que lo lleva corrige la de sus remolques. Las búsquedas ignoran
+  guiones. Una base usada con la 0.1.9 sirve: conserva la columna categoria sin mostrarla.
+CACHÉ DE LA PANTALLA: traído de la 0.1.9 (main.pantalla con ?v= y no-cache en /static).

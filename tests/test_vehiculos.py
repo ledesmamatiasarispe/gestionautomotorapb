@@ -137,3 +137,48 @@ def test_las_fotos_siguen_al_vehiculo_aunque_cambie_de_duenio(api):
     ok(_subir(api, v["id"], "frente"))
     ok(api.post(f"/api/vehiculos/{v['id']}/venta", json={"cliente_id": beto["id"], "fecha": "2026-02-01"}))
     assert ok(api.get(f"/api/vehiculos/{v['id']}"))["fotos_vigentes"]["frente"] is not None
+
+
+@pytest.mark.parametrize("entrada,esperado", [
+    ("101ab123cd", "101-AB123CD"), ("101-AAA 123", "101-AAA123"), ("101-AB123CD (2)", "101-AB123CD (2)"),
+    ("101ABC", "101ABC"),   # moto vieja, no remolque
+])
+def test_dominio_con_101(entrada, esperado):
+    assert vehiculos.normalizar_dominio(entrada) == esperado
+
+
+def test_remolque_101_vinculado(api):
+    cl = cliente(api)
+    camion = vehiculo(api, "AB123CD", cl["id"])
+    url = f"/api/vehiculos/{camion['id']}"
+    r = vehiculo(api, "101", cl["id"], vinculado_a=camion["id"])
+    assert r["dominio"] == "101-AB123CD" and r["vinculado"]["dominio"] == "AB123CD"
+    assert [x["dominio"] for x in ok(api.get(url))["remolques"]] == ["101-AB123CD"]
+    assert [x["id"] for x in ok(api.get("/api/vehiculos?q=101-ab"))] == [r["id"]]
+    assert ok(api.get("/api/clientes?q=101-ab123cd"))
+    # el segundo lleva (1); editar conserva el número
+    r2 = vehiculo(api, "101AB123CD", cl["id"], vinculado_a=camion["id"])
+    assert r2["dominio"] == "101-AB123CD (1)"
+    r2 = ok(api.put(f"/api/vehiculos/{r2['id']}", json={"dominio": r2["dominio"], "vinculado_a": camion["id"], "marca": "Z"}))
+    assert (r2["dominio"], r2["marca"]) == ("101-AB123CD (1)", "Z")
+    # sin vincular también se puede, y vincularlo después conserva su dominio
+    suelto = vehiculo(api, "101AAA123", cl["id"])
+    assert suelto["dominio"] == "101-AAA123" and suelto["vinculado"] is None
+    otro = vehiculo(api, "AAA123", cl["id"])
+    assert vehiculo(api, "101", cl["id"], vinculado_a=otro["id"])["dominio"] == "101-AAA123 (1)"
+    assert ok(api.put(f"/api/vehiculos/{suelto['id']}", json={"dominio": "101-AAA123", "vinculado_a": otro["id"]}))["dominio"] == "101-AAA123"
+    # errores
+    nuevo = {"cliente_id": cl["id"]}
+    assert "101 adelante" in error(api.post("/api/vehiculos", json={**nuevo, "dominio": "BBB222", "vinculado_a": camion["id"]}))
+    assert "es un remolque" in error(api.post("/api/vehiculos", json={**nuevo, "dominio": "101", "vinculado_a": r["id"]}))
+    assert "a sí mismo" in error(api.put(f"/api/vehiculos/{r['id']}", json={"dominio": "101", "vinculado_a": r["id"]}))
+    assert "no puede pasar a ser un remolque" in error(api.put(url, json={"dominio": "101CCC333"}))
+    assert "remolques vinculados" in error(api.delete(url))
+    # corregir la patente del que lo lleva corrige las de sus remolques
+    e = ok(api.put(url, json={"dominio": "AB123CE"}))
+    assert [x["dominio"] for x in e["remolques"]] == ["101-AB123CE", "101-AB123CE (1)"]
+    # con el que lo lleva de baja se puede seguir editando; con patente propia deja de estar vinculado
+    ok(api.post(url + "/baja"))
+    ok(api.put(f"/api/vehiculos/{r['id']}", json={"dominio": "101-AB123CE", "vinculado_a": camion["id"]}))
+    p = ok(api.put(f"/api/vehiculos/{r['id']}", json={"dominio": "AC456DE"}))
+    assert p["dominio"] == "AC456DE" and p["vinculado"] is None

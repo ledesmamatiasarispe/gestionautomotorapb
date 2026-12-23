@@ -419,7 +419,8 @@
     'f-vehiculo': () => [
       { si: () => modo() === 'editar', titulo: 'Editar el vehículo', texto: 'Acá se corrigen los datos. El <b>dueño no se cambia</b> desde acá: cambia con una <b>venta</b>, para que quede la historia de titulares.' },
       { si: () => modo() === 'flota', el: () => conTexto('p', 'Se carga en la flota', modal()), titulo: 'Alta en la flota', texto: 'El vehículo se carga ya dentro de la flota, a nombre del cliente de la flota, y queda cubierto por la póliza de la flota.' },
-      { el: () => campo('dominio'), titulo: 'Dominio', texto: 'La patente: AAA123, AA123BB, 123ABC o A123BCD. Podés escribirla con guiones o espacios: se guarda sin ellos. No se repite.' },
+      { el: () => campo('dominio'), titulo: 'Dominio', texto: 'La patente: AAA123, AA123BB, 123ABC o A123BCD. Podés escribirla con guiones o espacios: se guarda sin ellos. No se repite. Un <b>remolque sin patente propia</b> va con 101 adelante de la patente del vehículo que lo lleva.' },
+      { el: () => campo('vinculado_a'), titulo: 'Vehículo que lleva al remolque', texto: 'Aparece al escribir 101 adelante. Elegí el vehículo y el remolque queda vinculado, como 101-AB123CD; si ya lleva otro, 101-AB123CD (1), (2)… También puede quedar sin vincular.' },
       { el: () => [campo('marca'), campo('modelo'), campo('anio')], titulo: 'Marca, modelo y año', texto: 'Opcionales, para reconocerlo en los listados.' },
       { el: () => [campo('tipo'), campo('uso')], titulo: 'Tipo y uso', texto: 'Texto libre; al escribir aparecen sugerencias (AUTOMOTOR, MOTOCICLETA, PARTICULAR, COMERCIAL…).' },
       { si: () => modo() === 'alta', el: () => campo('cliente_id'), titulo: 'Dueño', texto: 'El cliente al que pertenece hoy. Si no existe, cargalo antes en Clientes.' },
