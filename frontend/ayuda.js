@@ -437,7 +437,7 @@
     ],
     'f-flota': () => [
       { el: () => campo('nombre'), titulo: 'Nombre', texto: 'Por ejemplo "Reparto". No se repite para el mismo cliente.' },
-      { si: () => modo() === 'alta', el: () => campo('cliente_id'), titulo: 'Cliente', texto: 'El dueño de los vehículos: una flota es de <b>un solo cliente</b> y solo admite vehículos suyos. Después no se cambia.' },
+      { el: () => campo('cliente_id'), titulo: 'Cliente', texto: 'El dueño de los vehículos: una flota es de <b>un solo cliente</b> y solo admite vehículos suyos. Si se cargó al cliente equivocado, editá la flota y elegí el correcto: pasan también sus vehículos y sus pólizas.' },
       { el: () => campo('notas'), titulo: 'Notas', texto: 'Lo que sirva para identificarla.' },
     ],
     'f-vincular': () => [

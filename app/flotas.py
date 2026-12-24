@@ -43,14 +43,44 @@ def crear(usuario: dict, *, nombre, cliente_id, notas="") -> dict:
         return _flota(c, nuevo)
 
 
-def actualizar(usuario: dict, flota_id: int, *, nombre, notas="") -> dict:
-    """El cliente no se cambia: la flota y su historial son de él."""
+def actualizar(usuario: dict, flota_id: int, *, nombre, notas="", cliente_id=None) -> dict:
+    """Con otro cliente_id la flota cambia de cliente con sus vehículos y pólizas (_cambiar_cliente); vacío = el que tiene."""
     nombre = _texto(nombre, "el nombre de la flota")
+    cliente_id = _id(cliente_id, "el cliente", obligatorio=False)
     with transaccion() as c:
         f = _flota(c, flota_id)
-        _nombre_libre(c, f["cliente_id"], nombre, flota_id)
+        _nombre_libre(c, cliente_id or f["cliente_id"], nombre, flota_id)
+        if cliente_id not in (None, f["cliente_id"]):
+            _cambiar_cliente(c, usuario, f, cliente_id)
         _actualizar(c, usuario, "flotas", flota_id, {"nombre": nombre, "notas": _texto(notas, "", False)}, "flota")
         return _flota(c, flota_id)
+
+
+def _cambiar_cliente(c, usuario: dict, flota: dict, cliente_id: int) -> None:
+    """Corrige una flota cargada a otro cliente. NO es una venta: el titular actual de cada vehículo que está hoy en la
+    flota se corrige en su renglón (misma fecha desde). Pasan también las pólizas de la flota y las directas de esos
+    vehículos que estaban a nombre del cliente anterior. Los que ya salieron de la flota no se tocan."""
+    cl = _fila(c, "SELECT * FROM clientes WHERE id=?", (cliente_id,), "ese cliente")
+    _exigir_activo(cl, f"El cliente {cl['apellido_nombre']}")
+    viejo = flota["cliente_id"]
+    antes = {"cliente_id": viejo, "cliente": flota["cliente"]}
+    despues = {"cliente_id": cliente_id, "cliente": cl["apellido_nombre"]}
+    miembros = "SELECT vehiculo_id FROM flota_vehiculos WHERE flota_id=? AND hasta IS NULL"
+    titulares = c.execute("SELECT t.id, t.vehiculo_id, v.dominio FROM vehiculo_titulares t JOIN vehiculos v ON v.id = t.vehiculo_id "
+                          f"WHERE t.hasta IS NULL AND t.vehiculo_id IN ({miembros}) ORDER BY v.dominio", (flota["id"],)).fetchall()
+    pols = c.execute(f"SELECT id FROM polizas WHERE flota_id=? OR (cliente_id=? AND vehiculo_id IN ({miembros}))",
+                     (flota["id"], viejo, flota["id"])).fetchall()
+    _actualizar(c, usuario, "flotas", flota["id"], {"cliente_id": cliente_id}, None)
+    for t in titulares:
+        _actualizar(c, usuario, "vehiculo_titulares", t["id"], {"cliente_id": cliente_id}, None)
+        _registrar(c, usuario, "vehiculo", t["vehiculo_id"], "cambio_cliente", antes, {**despues, "flota": flota["nombre"]})
+    for p in pols:
+        _actualizar(c, usuario, "polizas", p["id"], {"cliente_id": cliente_id}, None)
+        _registrar(c, usuario, "poliza", p["id"], "cambio_cliente", antes, despues)
+    _registrar(c, usuario, "flota", flota["id"], "cambio_cliente", antes, despues)
+    movido = {"flota": flota["nombre"], "vehiculos": ", ".join(t["dominio"] for t in titulares), "polizas": len(pols)}
+    _registrar(c, usuario, "cliente", viejo, "flota_pasada", None, {**movido, "a": cl["apellido_nombre"]})
+    _registrar(c, usuario, "cliente", cliente_id, "flota_recibida", None, {**movido, "de": flota["cliente"]})
 
 
 def cambiar_alta(usuario: dict, flota_id: int, *, activa: bool) -> dict:

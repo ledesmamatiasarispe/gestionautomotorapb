@@ -119,7 +119,10 @@ GET    /api/flotas/{id}                      [U] -> ficha:
          (TODOS los que estuvieron; pertenece=false = "ya no pertenece": ocultos por defecto, fila atenuada)
          + polizas [Póliza] + asegurada_por {poliza_id, numero, compania_id, compania, hasta}|null + historial
 POST   /api/flotas        {nombre, cliente_id, notas}   [U] -> flota   (nombre único por cliente)
-PUT    /api/flotas/{id}   {nombre, notas}               [U] -> flota   (el cliente no se cambia)
+PUT    /api/flotas/{id}   {nombre, notas, cliente_id (opcional)}   [U] -> flota
+         Con otro cliente_id pasan a él la flota, el titular actual de sus vehículos de hoy (corrección, no venta), las
+         pólizas de la flota y las directas de esos vehículos que eran del cliente anterior. Historial: cambio_cliente
+         (flota, vehículo, póliza), flota_pasada y flota_recibida (clientes).
 POST   /api/flotas/{id}/baja | /alta                    [U] -> flota
 DELETE /api/flotas/{id}                                 [A] -> {ok: true}   (400 si tuvo vehículos o pólizas)
 POST   /api/flotas/{id}/vehiculos         {vehiculo_id, desde (hoy si no viene), cobertura}   [U] -> ficha de la flota

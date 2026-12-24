@@ -469,6 +469,7 @@ const ACCIONES = {
   renovada: 'Renovada', anulacion: 'Anulación', pago: 'Pago de cuota', pago_eliminado: 'Pago eliminado',
   adjunto: 'Póliza adjunta', adjunto_baja: 'Baja de adjunto', adjunto_eliminado: 'Adjunto eliminado',
   renovado: 'Renovado', migracion: 'Migración automática',
+  cambio_cliente: 'Cambio de cliente', flota_pasada: 'Flota pasada a otro cliente', flota_recibida: 'Flota recibida de otro cliente',
   cobertura_vehiculo: 'Cobertura de un vehículo', avisos_cuotas_modo: 'Modo de aviso de cuotas', avisos_cuotas_on: 'Avisos de cuota prendidos', avisos_cuotas_off: 'Avisos de cuota apagados',
 };
 
@@ -944,13 +945,17 @@ async function listaFlotas() {
 }
 
 async function modalFlota(fl, clienteId) {
-  const clientes = fl ? [] : await api('/api/clientes?incluir_baja=true');
+  const clientes = await api('/api/clientes?incluir_baja=true');
+  if (fl) clienteId = fl.cliente_id;
   formModal('f-flota', fl ? 'Editar flota ' + esc(fl.nombre) : 'Nueva flota', `
     ${cInput('nombre', 'Nombre de la flota', fl?.nombre, 'required', 'ancho')}
-    ${fl ? `<p class="ancho sutil">Cliente: <b>${esc(fl.cliente)}</b> (no se cambia).</p>`
-      : cSelect('cliente_id', 'Cliente (dueño de los vehículos)', paresClientes(clientes, clienteId), clienteId, 'Elegí el cliente…', 'required', 'ancho')}
+    ${cSelect('cliente_id', 'Cliente (dueño de los vehículos)', paresClientes(clientes, clienteId), clienteId, 'Elegí el cliente…', 'required', 'ancho')}
     ${cArea('notas', 'Notas', fl?.notas)}`,
   async d => {
+    if (fl && +d.cliente_id !== fl.cliente_id) {
+      const n = fl.vehiculos.filter(v => v.pertenece).length, nuevo = clientes.find(x => x.id === +d.cliente_id).apellido_nombre;
+      if (!confirm(`¿Pasar la flota ${fl.nombre} de ${fl.cliente} a ${nuevo}? También pasan sus vehículos (${n}) y sus pólizas.`)) return;
+    }
     const r = await api(fl ? '/api/flotas/' + fl.id : '/api/flotas', { metodo: fl ? 'PUT' : 'POST', datos: d });
     cerrarModal(); avisar(fl ? 'Flota actualizada.' : 'Flota creada: ahora cargale o vinculale vehículos.'); irA('flotas/' + r.id);
   }).dataset.modo = fl ? 'editar' : 'alta';

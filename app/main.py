@@ -335,7 +335,7 @@ def crear_flota(body: dict = Body(...), u: dict = Usuario):
 
 @app.put("/api/flotas/{flota_id}")
 def actualizar_flota(flota_id: int, body: dict = Body(...), u: dict = Usuario):
-    return flotas.actualizar(u, flota_id, **_campos(body, ("nombre", "notas")))
+    return flotas.actualizar(u, flota_id, **_campos(body, ("nombre", "notas", "cliente_id")))
 
 
 @app.post("/api/flotas/{flota_id}/baja")

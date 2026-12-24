@@ -86,3 +86,36 @@ def test_cobertura_propia_de_cada_vehiculo_en_la_flota(api):
     # vincular uno existente con su cobertura
     ok(api.post(f"/api/flotas/{fl['id']}/vehiculos", json={"vehiculo_id": otro["id"], "cobertura": "TERCEROS"}))
     assert ok(api.get(f"/api/vehiculos/{otro['id']}"))["asegurado_por"]["cobertura"] == "TERCEROS"
+
+
+def test_cambiar_el_cliente_mueve_vehiculos_y_polizas(api):
+    ana, beto = cliente(api, "Ana Ficticia"), cliente(api, "Beto Ficticio")
+    f = flota(api, ana["id"], "Reparto")
+    url = f"/api/flotas/{f['id']}"
+    v = ok(api.post(f"{url}/vehiculos/nuevo", json={"dominio": "AAA111", "desde": dias(-400)}))
+    salio = ok(api.post(f"{url}/vehiculos/nuevo", json={"dominio": "BBB222"}))
+    ok(api.post(f"{url}/vehiculos/{salio['id']}/quitar"))
+    suelto = vehiculo(api, "CCC333", ana["id"])
+    directa = ok(poliza(api, "1", desde=dias(-300), hasta=dias(-100), vehiculo_id=v["id"]))
+    de_flota = ok(poliza(api, "2", desde=dias(-10), hasta=dias(300), flota_id=f["id"]))
+    # nombre ocupado en el destino o cliente de baja: no se mueve nada
+    otra = flota(api, beto["id"], "Reparto")
+    assert "ya tiene una flota" in error(api.put(url, json={"nombre": "Reparto", "cliente_id": beto["id"]}))
+    ok(api.delete(f"/api/flotas/{otra['id']}"))
+    ok(api.post(f"/api/clientes/{beto['id']}/baja"))
+    assert "está de baja" in error(api.put(url, json={"nombre": "Reparto", "cliente_id": beto["id"]}))
+    assert ok(api.get(url))["cliente_id"] == ana["id"]
+    ok(api.post(f"/api/clientes/{beto['id']}/alta"))
+
+    assert ok(api.put(url, json={"nombre": "Reparto", "cliente_id": beto["id"]}))["cliente"] == "Beto Ficticio"
+    ficha = ok(api.get(f"/api/vehiculos/{v['id']}"))
+    assert [(t["cliente"], t["desde"], t["hasta"]) for t in ficha["titulares"]] == [("Beto Ficticio", dias(-400), None)]
+    assert ficha["flota_id"] == f["id"] and ficha["historial"][0]["accion"] == "cambio_cliente"
+    for p in (directa, de_flota):
+        assert ok(api.get(f"/api/polizas/{p['id']}"))["cliente_id"] == beto["id"]
+    for otro in (salio, suelto):
+        assert ok(api.get(f"/api/vehiculos/{otro['id']}"))["cliente_id"] == ana["id"]
+    assert ok(api.get(f"/api/clientes/{ana['id']}"))["historial"][0]["accion"] == "flota_pasada"
+    assert ok(api.get(f"/api/clientes/{beto['id']}"))["historial"][0]["accion"] == "flota_recibida"
+    # editar sin mandar el cliente lo conserva
+    assert ok(api.put(url, json={"nombre": "Otro nombre"}))["cliente_id"] == beto["id"]

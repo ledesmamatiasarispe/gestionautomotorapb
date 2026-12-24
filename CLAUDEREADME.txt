@@ -254,7 +254,8 @@ referencia para hacer las pantallas.
     archivo, con su renglón de historial "foto_eliminada"); extras se dan de baja; fijas no se dan de baja.
   - Firma de archivos: JPG FFD8FF, PNG 89504E47..., PDF "%PDF-". Vehículo: JPG/PNG. Póliza: JPG/PNG/PDF.
   - Flotas: un cliente; solo vehículos cuyo dueño actual es ese cliente (y desde >= desde del titular); una sola
-    flota a la vez; reingreso no antes de la última salida.
+    flota a la vez; reingreso no antes de la última salida. Editar la flota con otro cliente (v0.1.11, 2026-12-23, usuario) la
+    pasa con sus vehículos y pólizas: corrige el titular en su renglón, no es una venta (flotas._cambiar_cliente).
   - Pólizas: número a dígitos sin ceros adelante; único por compañía. Superposición (semiabierta) directa, vía flota,
     entre pólizas de la misma flota y al sumar un vehículo a una flota asegurada. Renovar = nueva encadenada
     (renueva_a_id), una sola renovación no anulada por póliza. Anular libera la cobertura; desanular revalida.
